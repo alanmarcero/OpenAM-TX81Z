@@ -164,6 +164,7 @@ if(OPENAM_TX81Z_BUILD_PLUGIN OR OPENAM_TX81Z_BUILD_SHOT)
             juce::juce_audio_utils
             juce::juce_audio_processors
             juce::juce_gui_extra
+            $<$<PLATFORM_ID:Linux>:atomic>
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags
         )
@@ -199,6 +200,7 @@ if(OPENAM_TX81Z_BUILD_PLUGIN OR OPENAM_TX81Z_BUILD_SHOT)
             juce::juce_audio_utils
             juce::juce_audio_processors
             juce::juce_gui_extra
+            $<$<PLATFORM_ID:Linux>:atomic>
         )
     endif()
 
@@ -225,6 +227,7 @@ if(OPENAM_TX81Z_BUILD_PLUGIN OR OPENAM_TX81Z_BUILD_SHOT)
             juce::juce_audio_utils
             juce::juce_audio_processors
             juce::juce_gui_extra
+            $<$<PLATFORM_ID:Linux>:atomic>
         )
         add_test(NAME test_tx81z_ui COMMAND test_tx81z_ui)
     endif()

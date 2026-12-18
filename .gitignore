@@ -1,0 +1,15 @@
+build/
+build-*/
+CMakeUserPresets.json
+.DS_Store
+Thumbs.db
+*.user
+*.suo
+*.log
+*.tmp
+*.bin
+*.rom
+*.ROM
+*.BIN
+roms/
+ROMs/

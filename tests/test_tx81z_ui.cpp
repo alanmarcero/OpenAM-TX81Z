@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "../src/plugin/Dt81zSpec.h"
+#include "../src/plugin/PluginEditor.h"
+#include "../src/plugin/PluginProcessor.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <cmath>
+#include <cstdio>
+#include <set>
+
+namespace {
+
+int gFails = 0;
+
+void check(bool cond, const char* msg) {
+    if (cond)
+        return;
+    std::fprintf(stderr, "FAIL: %s\n", msg);
+    ++gFails;
+}
+
+} // namespace
+
+int main() {
+    juce::ScopedJuceInitialiser_GUI guiInit;
+
+    // 1. Exact 37 pots + 17 switches count & zero overlap at nominal 897 x 526 size.
+    int pots = 0;
+    int switches = 0;
+    for (const auto& d : tx81z::kDt81zControls) {
+        if (d.kind == tx81z::DtControlKind::Pot) ++pots;
+        if (d.kind == tx81z::DtControlKind::Switch) ++switches;
+    }
+    check(pots == 37, "DT-81Z has exactly 37 pots");
+    check(switches == 17, "DT-81Z has exactly 17 switches");
+
+    tx81z::OpenAMTX81ZProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    check(!proc.extendedSettings().rt.postFx.enabled, "PostFxRack bypassed by default");
+
+    tx81z::OpenAMTX81ZEditor ed(proc);
+    ed.setSize(1440, ed.currentLogicalHeight());
+    ed.refreshFromProcessorNow();
+
+    // 2. DT-81Z exact 278:163 aspect ratio and non-overlapping control hit boxes.
+    const auto dtBounds = ed.dt81zPanel().getBounds();
+    const double ratio = static_cast<double>(dtBounds.getWidth()) / static_cast<double>(dtBounds.getHeight());
+    check(std::fabs(ratio - (278.0 / 163.0)) < 0.01, "DT-81Z panel preserves 278:163 aspect ratio");
+    bool overlap = false;
+    for (size_t i = 0; i < tx81z::kDt81zControls.size(); ++i) {
+        const auto ri = ed.dt81zPanel().controlBoundsLocal(i);
+        for (size_t j = i + 1; j < tx81z::kDt81zControls.size(); ++j) {
+            if (ri.intersects(ed.dt81zPanel().controlBoundsLocal(j)))
+                overlap = true;
+        }
+    }
+    check(!overlap, "DT-81Z 54 controls do not overlap");
+
+    // 3. Render once into software buffer and confirm software-backed caches are valid.
+    {
+        juce::Image img(juce::Image::ARGB, 1440, ed.currentLogicalHeight(), true, juce::SoftwareImageType());
+        juce::Graphics g(img);
+        ed.paintEntireComponent(g, true);
+    }
+    check(ed.dt81zPanel().hasValidSoftwareCache(), "DT-81Z uses software-backed chassis cache");
+
+    // 4. syncQwertyKeys: 25-key 1:1 map (no duplicate MIDI 60, ',' ignored), modifier-shortcut noteOff safety.
+    std::set<int> downKeys{'Q', ','};
+    ed.syncQwertyKeys([&](int kc) { return downKeys.count(kc) != 0; }, juce::ModifierKeys(), true);
+    juce::AudioBuffer<float> buf(2, 64);
+    juce::MidiBuffer mb;
+    proc.processBlock(buf, mb);
+    auto snap = proc.readUiSnapshot();
+    check(((snap.heldNotesLo >> 60) & 1ull) == 1ull, "QWERTY Q triggers MIDI 60");
+    // ',' should not trigger any extra note; count bits set in heldNotesLo.
+    int heldCount = 0;
+    for (int n = 0; n < 64; ++n) heldCount += static_cast<int>((snap.heldNotesLo >> n) & 1ull);
+    check(heldCount == 1, "QWERTY ',' does not duplicate MIDI 60");
+    // Holding Cmd/Ctrl releases active QWERTY notes.
+    ed.syncQwertyKeys([&](int kc) { return downKeys.count(kc) != 0; }, juce::ModifierKeys(juce::ModifierKeys::commandModifier), true);
+    proc.processBlock(buf, mb);
+    snap = proc.readUiSnapshot();
+    check(snap.heldNotesLo == 0, "Modifier shortcut releases held QWERTY notes");
+
+    // 5. Pitch bend spring-return, Mod wheel latching + CC 121 reset.
+    proc.sendUiPitchBend(14000);
+    proc.sendUiModWheel(100);
+    proc.processBlock(buf, mb);
+    ed.refreshFromProcessorNow();
+    check(ed.perfDeck().pitchBend14() == 14000 && ed.perfDeck().modWheel7() == 100, "Wheels mirror telemetry");
+    ed.perfDeck().releaseAllInputs();
+    proc.processBlock(buf, mb);
+    check(ed.perfDeck().pitchBend14() == 8192, "Pitch bend spring-returns to 8192");
+    check(ed.perfDeck().modWheel7() == 100, "Mod wheel latches on releaseAllInputs");
+    mb.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 0);
+    proc.processBlock(buf, mb);
+    ed.refreshFromProcessorNow();
+    check(ed.perfDeck().modWheel7() == 0, "CC 121 resets mod wheel");
+
+    // 6. DT-81Z multi-op OP SEL broadcast & 1:1 automation gesture pairing.
+    int begins = 0;
+    int ends = 0;
+    tx81z::Dt81zPanel testPanel(proc.apvts(), proc.midiCc(), tx81z::Dt81zPanel::Callbacks{
+        {}, {}, {}, {},
+        [&](juce::RangedAudioParameter&, bool begin) { if (begin) ++begins; if (!begin) ++ends; },
+        {}
+    });
+    testPanel.setSize(897, 526);
+    testPanel.setSelectedOpMask(0x05); // OP1 + OP3
+    // Find OP ATTACK RATE index.
+    size_t arIdx = 0;
+    for (size_t i = 0; i < tx81z::kDt81zControls.size(); ++i) {
+        if (std::string(tx81z::kDt81zControls[i].idStem) == "ar") { arIdx = i; break; }
+    }
+    testPanel.applyPotValue(arIdx, 19);
+    const int op1Ar = static_cast<int>(std::lround(proc.apvts().getRawParameterValue("op1_ar")->load()));
+    const int op3Ar = static_cast<int>(std::lround(proc.apvts().getRawParameterValue("op3_ar")->load()));
+    check(op1Ar == 19 && op3Ar == 19, "Multi-op OP SEL broadcasts edit to OP1 and OP3");
+    check(begins == ends && begins == 2, "Strict 1:1 automation gesture pairing");
+
+    // 7. State round-trip (APVTS + SRAM + CC map + locks + expanded state).
+    proc.midiCc().assignCc("alg", 74);
+    proc.midiCc().setLocked("alg", true);
+    proc.setDt81zExpanded(false);
+    juce::MemoryBlock state;
+    proc.getStateInformation(state);
+
+    tx81z::OpenAMTX81ZProcessor proc2;
+    proc2.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    check(!proc2.isDt81zExpanded(), "State round-trip preserves DT-81Z collapsed state");
+    check(proc2.midiCc().isLocked("alg"), "State round-trip preserves parameter lock");
+    bool foundCc74 = false;
+    for (const auto& m : proc2.midiCc().allMappings(true)) {
+        if (m.paramId == "alg" && m.cc == 74) foundCc74 = true;
+    }
+    check(foundCc74, "State round-trip preserves CC mapping");
+
+    // 8. Unified 3-item context menu (Lock Param, CC Assignment, Value; zero padlocks).
+    juce::PopupMenu menu;
+    proc.midiCc().addLockMenuItem(menu, "alg", 1);
+    juce::PopupMenu ccSub; proc.midiCc().addMenuItems(ccSub, "alg", 10000);
+    menu.addSubMenu("CC Assignment", ccSub);
+    juce::PopupMenu valSub; std::vector<float> vals; proc.midiCc().addValueMenuItems(valSub, "alg", vals, 20000);
+    menu.addSubMenu("Value", valSub);
+    check(menu.getNumItems() == 3, "Unified context menu has exactly 3 top-level items");
+
+    // 9. Compact vs expanded logical dimensions.
+    ed.setDt81zExpanded(true);
+    check(ed.currentLogicalHeight() == 910, "Expanded height is 910");
+    ed.setDt81zExpanded(false);
+    check(ed.currentLogicalHeight() == 360, "Compact height is 360");
+
+    // 10. computeFittedWidth fits smaller display userArea.
+    const int fit = tx81z::OpenAMTX81ZEditor::computeFittedWidth(1440, 910, {0, 0, 1280, 720});
+    check(fit >= 720 && fit < 1280, "computeFittedWidth fits 1280x720 display");
+
+    std::printf("test_tx81z_ui: %d failures\n", gFails);
+    return (gFails == 0) ? 0 : 1;
+}

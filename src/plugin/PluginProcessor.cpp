@@ -1,0 +1,1241 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "BinaryData.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace tx81z {
+namespace {
+
+uint8_t getVoiceControlValue(const VoicePatch& v, const EffectSettings& e, const DtControlDef& def, int op1to4) {
+    const int wire = opNumToWireSlot(op1to4);
+    if (def.target == DtTarget::GlobalVced) return v.vced[def.paramIndex];
+    if (def.target == DtTarget::GlobalAced) return v.aced[def.paramIndex];
+    if (def.target == DtTarget::GlobalEfeds) {
+        if (def.paramIndex == 0) return e.delayTime;
+        if (def.paramIndex == 1) return e.delayPitch;
+        if (def.paramIndex == 2) return e.delayFeedback;
+        if (def.paramIndex == 3) return e.delayLevel;
+        if (def.paramIndex == 4) return e.panSelect;
+        if (def.paramIndex == 5) return e.panDirection;
+        if (def.paramIndex == 6) return e.panRange;
+    }
+    if (def.target == DtTarget::OpVced) return v.vced[static_cast<size_t>(wire * 13 + def.paramIndex)];
+    if (def.target == DtTarget::OpAced) return v.aced[static_cast<size_t>(wire * 5 + def.paramIndex)];
+    if (def.target == DtTarget::OpEnable) {
+        const uint8_t bit = static_cast<uint8_t>(1u << (3 - (def.paramIndex & 3)));
+        return ((v.opEnableMask & bit) != 0) ? 1u : 0u;
+    }
+    return 0;
+}
+
+uint64_t hashVoice(const VoicePatch& v) {
+    uint64_t h = 14695981039346656037ull;
+    for (uint8_t b : v.vced) { h ^= b; h *= 1099511628211ull; }
+    for (uint8_t b : v.aced) { h ^= b; h *= 1099511628211ull; }
+    return h;
+}
+
+juce::String formatHex32(uint32_t v) {
+    char buf[16]{};
+    std::snprintf(buf, sizeof(buf), "%08x", v);
+    return juce::String(buf);
+}
+
+juce::File userBanksFolder() {
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("OpenAM-TX81Z")
+        .getChildFile("UserBanks");
+}
+
+} // namespace
+
+juce::AudioProcessorValueTreeState::ParameterLayout OpenAMTX81ZProcessor::createParameterLayout() {
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"master_vol", 1}, "Master Volume",
+        juce::NormalisableRange<float>(-36.0f, 6.0f, 0.1f), 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"stereo_width", 1}, "Stereo Width",
+        juce::NormalisableRange<float>(0.0f, 2.0f, 0.01f), 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"ym3012_dac", 1}, "YM3012 DAC", true));
+    params.push_back(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{"limiter_mode", 1}, "Safety Limiter", 0, 3, 1));
+
+    const VoicePatch init = makeInitVoice();
+    const EffectSettings initEff;
+    for (const auto& def : kDt81zControls) {
+        if (def.idStem == nullptr || def.idStem[0] == '\0')
+            continue;
+        const int ops = isPerOpTarget(def.target) ? 4 : 1;
+        for (int op = 1; op <= ops; ++op) {
+            const std::string id = dtParamId(def, op);
+            const juce::String label = isPerOpTarget(def.target)
+                ? ("OP" + juce::String(op) + " " + juce::String(def.readoutName))
+                : juce::String(def.readoutName);
+            const int dv = static_cast<int>(getVoiceControlValue(init, initEff, def, op));
+            params.push_back(std::make_unique<juce::AudioParameterInt>(
+                juce::ParameterID{id, 1}, label,
+                static_cast<int>(def.minVal), static_cast<int>(def.maxVal), dv));
+        }
+    }
+    return {params.begin(), params.end()};
+}
+
+OpenAMTX81ZProcessor::OpenAMTX81ZProcessor()
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts_(*this, nullptr, "OpenAMTX81ZState", createParameterLayout()),
+      midiCc_(apvts_) {
+    extSettings_.rt.turboMidi = false;
+    extSettings_.rt.postFx.enabled = false;
+    extSettings_.rt.authenticDac = true;
+    extSettings_.qwertyCaptureEnabled = (wrapperType == wrapperType_Standalone);
+
+    cachedVoice_ = makeInitVoice();
+    cachedLcd_ = HD44780::fromStrings("PLAY (NO ROM)   ", "I01  GrandPiano ");
+
+    for (auto* p : getParameters()) {
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*>(p))
+            apvts_.addParameterListener(rp->paramID, this);
+    }
+
+    loadBundledPresets();
+    rebuildPatchManagerBanks();
+    if (!banks_.empty() && !banks_[0].voices.empty()) {
+        standalone_.loadVoice(banks_[0].voices[0], "I", 0);
+        cachedVoice_ = banks_[0].voices[0];
+        cachedLcd_ = standalone_.lcdSnapshot();
+        syncApvtsFromVoice(cachedVoice_, cachedEffects_);
+    }
+
+    // Check optional privately embedded ROM first, then standard discovery directories.
+#if defined(OPENAM_TX81Z_HAS_EMBEDDED_ROM)
+    {
+        int sz = 0;
+        if (const char* ptr = BinaryData::getNamedResource("embedded_tx81z_rom_bin", sz)) {
+            juce::String msg;
+            loadRomBytes(reinterpret_cast<const uint8_t*>(ptr), static_cast<size_t>(sz), "Embedded ROM", msg);
+        }
+    }
+#endif
+    if (!romLoaded_.load(std::memory_order_relaxed))
+        autoDiscoverAndLoadRom();
+
+    limiter_.setMode(suite::SafetyLimiter::Mode::SoftClip);
+    limiter_.setMasterVolumeDb(0.0f);
+    undoMgr_.reset(capturePatchMemory());
+    lastSession_.initialize();
+}
+
+OpenAMTX81ZProcessor::~OpenAMTX81ZProcessor() {
+    lastSession_.shutdown();
+    for (auto* p : getParameters()) {
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*>(p))
+            apvts_.removeParameterListener(rp->paramID, this);
+    }
+}
+
+void OpenAMTX81ZProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
+    const juce::SpinLock::ScopedLockType guard(engineLock_);
+    sampleRate_ = std::max(8000.0, sampleRate);
+    const size_t cap = static_cast<size_t>(std::max(1024, samplesPerBlock * 2));
+    scratchL_.assign(cap, 0.0f);
+    scratchR_.assign(cap, 0.0f);
+    postFx_.prepare(sampleRate_);
+    limiter_.prepare(sampleRate_);
+}
+
+void OpenAMTX81ZProcessor::releaseResources() {
+}
+
+void OpenAMTX81ZProcessor::reset() {
+    const juce::SpinLock::ScopedLockType guard(engineLock_);
+    standalone_.allNotesOff();
+    board_.releaseAllSwitches();
+    clearHeldNotes();
+    postFx_.reset();
+    limiter_.reset();
+}
+
+bool OpenAMTX81ZProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
+    if (!layouts.inputBuses.isEmpty() && !layouts.getMainInputChannelSet().isDisabled())
+        return false;
+    const auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
+}
+
+void OpenAMTX81ZProcessor::pushCmd(const UiCmd& cmd) {
+    const auto scope = cmdFifo_.write(1);
+    if (scope.blockSize1 > 0)
+        cmdBuf_[static_cast<size_t>(scope.startIndex1)] = cmd;
+}
+
+void OpenAMTX81ZProcessor::sendUiNote(int midiNote, bool isOn, int velocity) {
+    if (midiNote < 0 || midiNote > 127)
+        return;
+    UiCmd c;
+    c.type = (isOn && velocity > 0) ? CmdType::NoteOn : CmdType::NoteOff;
+    c.a = static_cast<uint8_t>(midiNote);
+    c.b = static_cast<uint8_t>(std::clamp(velocity, 1, 127));
+    pushCmd(c);
+}
+
+void OpenAMTX81ZProcessor::sendUiPitchBend(int value14) {
+    const int clamped = std::clamp(value14, 0, 16383);
+    pitchBendNow_.store(clamped, std::memory_order_relaxed);
+    UiCmd c;
+    c.type = CmdType::PitchBend;
+    c.i16 = static_cast<int16_t>(clamped);
+    pushCmd(c);
+}
+
+void OpenAMTX81ZProcessor::sendUiModWheel(int value7) {
+    const int clamped = std::clamp(value7, 0, 127);
+    modWheelNow_.store(clamped, std::memory_order_relaxed);
+    UiCmd c;
+    c.type = CmdType::ModWheel;
+    c.a = static_cast<uint8_t>(clamped);
+    pushCmd(c);
+}
+
+void OpenAMTX81ZProcessor::sendUiAftertouch(int value7) {
+    UiCmd c;
+    c.type = CmdType::Aftertouch;
+    c.a = static_cast<uint8_t>(std::clamp(value7, 0, 127));
+    pushCmd(c);
+}
+
+void OpenAMTX81ZProcessor::sendPanelSwitch(PanelSwitch sw, bool down, bool momentary) {
+    UiCmd c;
+    c.type = momentary ? CmdType::SwitchPress : (down ? CmdType::SwitchDown : CmdType::SwitchUp);
+    c.a = static_cast<uint8_t>(sw);
+    pushCmd(c);
+}
+
+void OpenAMTX81ZProcessor::sendDtParamSysex(uint8_t group, uint8_t param, uint8_t value, bool isEffect) {
+    UiCmd c;
+    c.type = isEffect ? CmdType::EffectChange : CmdType::ParamChange;
+    c.a = group;
+    c.b = param;
+    c.c = value & 0x7Fu;
+    pushCmd(c);
+    patchDirty_.store(true, std::memory_order_relaxed);
+    lastSession_.markDirty();
+}
+
+void OpenAMTX81ZProcessor::uiPanic() {
+    UiCmd c;
+    c.type = CmdType::Panic;
+    pushCmd(c);
+}
+
+void OpenAMTX81ZProcessor::triggerTestChord() {
+    UiCmd c;
+    c.type = CmdType::Chord;
+    pushCmd(c);
+}
+
+void OpenAMTX81ZProcessor::recordHeldNote(uint8_t note, bool isOn) noexcept {
+    if (note < 64) {
+        const uint64_t bit = 1ull << note;
+        if (isOn) { heldNotesLo_.fetch_or(bit, std::memory_order_relaxed); return; }
+        heldNotesLo_.fetch_and(~bit, std::memory_order_relaxed);
+        return;
+    }
+    const uint64_t bit = 1ull << (note - 64);
+    if (isOn) { heldNotesHi_.fetch_or(bit, std::memory_order_relaxed); return; }
+    heldNotesHi_.fetch_and(~bit, std::memory_order_relaxed);
+}
+
+void OpenAMTX81ZProcessor::clearHeldNotes() noexcept {
+    heldNotesLo_.store(0, std::memory_order_relaxed);
+    heldNotesHi_.store(0, std::memory_order_relaxed);
+}
+
+void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
+    const bool useRom = romLoaded_.load(std::memory_order_relaxed);
+    const uint8_t ch = useRom ? board_.midiTxChannelForSysex() : 0u;
+    const int avail = cmdFifo_.getNumReady();
+    if (avail <= 0)
+        return;
+    const auto scope = cmdFifo_.read(avail);
+    auto runOne = [&](const UiCmd& c) {
+        if (c.type == CmdType::NoteOn) {
+            recordHeldNote(c.a, true);
+            if (useRom) { board_.sendMidiNoteOn(ch, c.a, c.b); return; }
+            standalone_.noteOn(c.a, c.b);
+            return;
+        }
+        if (c.type == CmdType::NoteOff) {
+            recordHeldNote(c.a, false);
+            if (useRom) { board_.sendMidiNoteOff(ch, c.a); return; }
+            standalone_.noteOff(c.a);
+            return;
+        }
+        if (c.type == CmdType::PitchBend) {
+            if (useRom) { board_.sendMidiPitchBend(ch, c.i16); return; }
+            standalone_.setPitchBend(c.i16);
+            return;
+        }
+        if (c.type == CmdType::ModWheel) {
+            if (useRom) { board_.sendMidiCc(ch, 1, c.a); return; }
+            standalone_.setModWheel(c.a);
+            return;
+        }
+        if (c.type == CmdType::Aftertouch) {
+            if (useRom) {
+                const uint8_t msg[2] = {static_cast<uint8_t>(0xD0u | ch), c.a};
+                board_.sendMidiBytes(msg, 2);
+                return;
+            }
+            standalone_.setChannelAftertouch(c.a);
+            return;
+        }
+        if (c.type == CmdType::SwitchDown) { board_.setSwitchDown(static_cast<PanelSwitch>(c.a), true); return; }
+        if (c.type == CmdType::SwitchUp) { board_.setSwitchDown(static_cast<PanelSwitch>(c.a), false); return; }
+        if (c.type == CmdType::SwitchPress) { board_.pressSwitch(static_cast<PanelSwitch>(c.a), 50); return; }
+        if (c.type == CmdType::ParamChange) {
+            if (useRom) {
+                const uint8_t msg[7] = {0xF0, 0x43, static_cast<uint8_t>(0x10u | ch), c.a, c.b, c.c, 0xF7};
+                board_.sendMidiBytes(msg, 7);
+                return;
+            }
+            standalone_.applyParamChange(c.a, c.b, c.c);
+            return;
+        }
+        if (c.type == CmdType::EffectChange) {
+            if (useRom) {
+                const uint8_t msg[8] = {0xF0, 0x43, static_cast<uint8_t>(0x10u | ch), 0x10, 0x7C, c.b, c.c, 0xF7};
+                board_.sendMidiBytes(msg, 8);
+                return;
+            }
+            standalone_.applyEffectParamChange(c.b, c.c);
+            return;
+        }
+        if (c.type == CmdType::Panic) {
+            clearHeldNotes();
+            chordReleaseSamples_.store(0, std::memory_order_relaxed);
+            pitchBendNow_.store(8192, std::memory_order_relaxed);
+            modWheelNow_.store(0, std::memory_order_relaxed);
+            if (useRom) {
+                board_.sendMidiCc(ch, 121, 0);
+                board_.sendMidiCc(ch, 123, 0);
+                board_.sendMidiCc(ch, 120, 0);
+                return;
+            }
+            standalone_.resetAllControllers();
+            standalone_.allSoundOff();
+            return;
+        }
+        if (c.type == CmdType::Chord) {
+            for (uint8_t n : chordNotes_) {
+                recordHeldNote(n, true);
+                if (useRom) board_.sendMidiNoteOn(ch, n, 96);
+                if (!useRom) standalone_.noteOn(n, 96);
+            }
+            chordReleaseSamples_.store(static_cast<int>(sampleRate * 0.9), std::memory_order_relaxed);
+        }
+    };
+    for (int i = 0; i < scope.blockSize1; ++i)
+        runOne(cmdBuf_[static_cast<size_t>(scope.startIndex1 + i)]);
+    for (int i = 0; i < scope.blockSize2; ++i)
+        runOne(cmdBuf_[static_cast<size_t>(scope.startIndex2 + i)]);
+}
+
+void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
+    juce::ScopedNoDenormals noDenormals;
+    const int numSamples = buffer.getNumSamples();
+    const int numCh = buffer.getNumChannels();
+    if (numSamples <= 0 || numCh <= 0) {
+        midiMessages.clear();
+        return;
+    }
+
+    const juce::SpinLock::ScopedTryLockType guard(engineLock_);
+    if (!guard.isLocked()) {
+        buffer.clear();
+        midiMessages.clear();
+        return;
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool useRom = romLoaded_.load(std::memory_order_relaxed);
+    const uint8_t ch = useRom ? board_.midiTxChannelForSysex() : 0u;
+
+    for (const auto meta : midiMessages) {
+        const auto msg = meta.getMessage();
+        const uint8_t* raw = msg.getRawData();
+        const int sz = msg.getRawDataSize();
+        if (msg.isController()) {
+            midiCc_.applyCc(msg.getControllerNumber(), msg.getControllerValue());
+            if (msg.getControllerNumber() == 1)
+                modWheelNow_.store(msg.getControllerValue(), std::memory_order_relaxed);
+            if (msg.getControllerNumber() == 121) {
+                pitchBendNow_.store(8192, std::memory_order_relaxed);
+                modWheelNow_.store(0, std::memory_order_relaxed);
+            }
+        }
+        if (msg.isPitchWheel())
+            pitchBendNow_.store(msg.getPitchWheelValue(), std::memory_order_relaxed);
+        if (msg.isNoteOn())
+            recordHeldNote(static_cast<uint8_t>(msg.getNoteNumber()), true);
+        if (msg.isNoteOff())
+            recordHeldNote(static_cast<uint8_t>(msg.getNoteNumber()), false);
+        if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+        if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
+    }
+    midiMessages.clear();
+
+    drainCmdsOnAudioThread(sampleRate_);
+
+    const int chordRem = chordReleaseSamples_.load(std::memory_order_relaxed);
+    if (chordRem > 0) {
+        if (chordRem <= numSamples) {
+            chordReleaseSamples_.store(0, std::memory_order_relaxed);
+            for (uint8_t n : chordNotes_) {
+                recordHeldNote(n, false);
+                if (useRom) board_.sendMidiNoteOff(ch, n);
+                if (!useRom) standalone_.noteOff(n);
+            }
+        }
+        if (chordRem > numSamples)
+            chordReleaseSamples_.store(chordRem - numSamples, std::memory_order_relaxed);
+    }
+
+    const int chunkMax = static_cast<int>(scratchL_.size());
+    float* outL = buffer.getWritePointer(0);
+    float* outR = (numCh > 1) ? buffer.getWritePointer(1) : outL;
+    if (chunkMax <= 0) {
+        buffer.clear();
+        return;
+    }
+
+    const float width = std::clamp(midiCc_.valueFor("stereo_width"), 0.0f, 2.0f);
+    const bool dacOn = midiCc_.valueFor("ym3012_dac") >= 0.5f;
+    board_.synth().setAuthenticDac(dacOn);
+    standalone_.setAuthenticDac(dacOn);
+
+    limiter_.setMasterVolumeDb(midiCc_.valueFor("master_vol"));
+    const int limMode = static_cast<int>(std::lround(midiCc_.valueFor("limiter_mode")));
+    limiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(std::clamp(limMode, 0, 3)));
+
+    double bpm = 120.0;
+    if (auto* ph = getPlayHead()) {
+        if (const auto pos = ph->getPosition()) {
+            if (pos->getBpm().hasValue())
+                bpm = std::max(20.0, *pos->getBpm());
+        }
+    }
+
+    int offset = 0;
+    while (offset < numSamples) {
+        const int n = std::min(numSamples - offset, chunkMax);
+        float* sl = scratchL_.data();
+        float* sr = scratchR_.data();
+        if (useRom) board_.processAudio(sl, sr, n, sampleRate_);
+        if (!useRom) standalone_.processAudio(sl, sr, n, sampleRate_);
+
+        // Modest headroom gain matching reference OpenAM FM plugins (limiter prevents clipping).
+        constexpr float kGain = 1.65f;
+        for (int i = 0; i < n; ++i) {
+            const float l = sl[i] * kGain;
+            const float r = sr[i] * kGain;
+            const float mid = 0.5f * (l + r);
+            const float side = 0.5f * (l - r) * width;
+            sl[i] = mid + side;
+            sr[i] = mid - side;
+        }
+        postFx_.process(sl, sr, n, extSettings_.rt.postFx, bpm);
+        limiter_.process(sl, sr, n);
+
+        if (numCh == 1) {
+            for (int i = 0; i < n; ++i)
+                outL[offset + i] = 0.5f * (sl[i] + sr[i]);
+        }
+        if (numCh >= 2) {
+            std::memcpy(outL + offset, sl, static_cast<size_t>(n) * sizeof(float));
+            std::memcpy(outR + offset, sr, static_cast<size_t>(n) * sizeof(float));
+        }
+        offset += n;
+    }
+
+    const auto t1 = std::chrono::steady_clock::now();
+    const double elapsedUs = std::chrono::duration<double, std::micro>(t1 - t0).count();
+    const double blockUs = (static_cast<double>(numSamples) / sampleRate_) * 1e6;
+    const float cpu = static_cast<float>(std::clamp((elapsedUs / std::max(1.0, blockUs)) * 100.0, 0.0, 100.0));
+    publishAudioSnapshot(limiter_.peakL(), limiter_.peakR(), cpu, outL, numSamples);
+}
+
+void OpenAMTX81ZProcessor::publishAudioSnapshot(float peakL, float peakR, float cpuPct,
+                                                const float* scopeL, int numSamples) {
+    peakL_.store(peakL, std::memory_order_relaxed);
+    peakR_.store(peakR, std::memory_order_relaxed);
+    const float prevCpu = cpuPct_.load(std::memory_order_relaxed);
+    cpuPct_.store(prevCpu * 0.85f + cpuPct * 0.15f, std::memory_order_relaxed);
+
+    const bool useRom = romLoaded_.load(std::memory_order_relaxed);
+    if (useRom) {
+        ledMask_.store(board_.ledMask(), std::memory_order_relaxed);
+        voiceMask_.store(board_.synth().activeChannelMask(), std::memory_order_relaxed);
+        for (uint32_t i = 0; i < 8; ++i)
+            voiceLevels_[i].store(board_.synth().channelLevel(i), std::memory_order_relaxed);
+        sysexEnabled_.store(board_.sysexEnabled(), std::memory_order_relaxed);
+        midiRcvCh_.store(board_.midiRcvChannel(), std::memory_order_relaxed);
+        mode_.store(board_.currentMode(), std::memory_order_relaxed);
+    }
+    if (!useRom) {
+        ledMask_.store(0x04u, std::memory_order_relaxed);
+        voiceMask_.store(standalone_.activeChannelMask(), std::memory_order_relaxed);
+        for (uint32_t i = 0; i < 8; ++i)
+            voiceLevels_[i].store(standalone_.channelLevel(i), std::memory_order_relaxed);
+        sysexEnabled_.store(true, std::memory_order_relaxed);
+        midiRcvCh_.store(0x10u, std::memory_order_relaxed);
+        mode_.store(2u, std::memory_order_relaxed);
+    }
+
+    if (!freezeScope_.load(std::memory_order_relaxed) && scopeL != nullptr && numSamples > 0) {
+        const int stride = std::max(1, numSamples / 32);
+        for (int i = 0; i < numSamples; i += stride) {
+            scopeBuf_[static_cast<size_t>(scopeWritePos_)] = std::clamp(scopeL[i], -1.0f, 1.0f);
+            scopeWritePos_ = (scopeWritePos_ + 1) & 127;
+        }
+    }
+
+    const juce::SpinLock::ScopedTryLockType sg(snapLock_);
+    if (!sg.isLocked())
+        return;
+    cachedLcd_ = useRom ? board_.lcd().snapshot() : standalone_.lcdSnapshot();
+    cachedVoice_ = useRom ? board_.readVoiceEditBuffer() : standalone_.currentVoice();
+    cachedEffects_ = useRom ? board_.readEffectSettings() : standalone_.currentEffects();
+}
+
+void OpenAMTX81ZProcessor::parameterChanged(const juce::String& paramId, float newValue) {
+    if (suppressingParamCb_.load(std::memory_order_relaxed))
+        return;
+    if (paramId == "master_vol") {
+        extSettings_.rt.masterVolumeDb = newValue;
+        return;
+    }
+    if (paramId == "limiter_mode") {
+        extSettings_.rt.limiterMode = static_cast<int>(std::lround(newValue));
+        return;
+    }
+    if (paramId == "ym3012_dac") {
+        extSettings_.rt.authenticDac = newValue >= 0.5f;
+        return;
+    }
+    if (paramId == "stereo_width") {
+        extSettings_.rt.postFx.stereoWidth = newValue;
+        return;
+    }
+
+    const uint8_t iv = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(newValue)), 0, 127));
+    for (const auto& def : kDt81zControls) {
+        if (def.idStem == nullptr || def.idStem[0] == '\0')
+            continue;
+        if (isPerOpTarget(def.target)) {
+            for (int op = 1; op <= 4; ++op) {
+                if (paramId == juce::String(dtParamId(def, op))) {
+                    const int wire = opNumToWireSlot(op);
+                    if (def.target == DtTarget::OpVced)
+                        sendDtParamSysex(0x12, static_cast<uint8_t>(wire * 13 + def.paramIndex), iv);
+                    if (def.target == DtTarget::OpAced)
+                        sendDtParamSysex(0x13, static_cast<uint8_t>(wire * 5 + def.paramIndex), iv);
+                    return;
+                }
+            }
+            continue;
+        }
+        if (paramId != def.idStem)
+            continue;
+        if (def.target == DtTarget::GlobalVced) { sendDtParamSysex(0x12, def.paramIndex, iv); return; }
+        if (def.target == DtTarget::GlobalAced) { sendDtParamSysex(0x13, def.paramIndex, iv); return; }
+        if (def.target == DtTarget::GlobalEfeds) { sendDtParamSysex(0x10, def.paramIndex, iv, true); return; }
+        if (def.target == DtTarget::OpEnable) {
+            uint8_t mask = 0;
+            for (int o = 0; o < 4; ++o) {
+                const auto* raw = apvts_.getRawParameterValue("op_on_" + juce::String(o + 1));
+                if (raw != nullptr && raw->load() >= 0.5f)
+                    mask |= static_cast<uint8_t>(1u << (3 - o));
+            }
+            sendDtParamSysex(0x12, 93, mask);
+            return;
+        }
+    }
+}
+
+void OpenAMTX81ZProcessor::syncApvtsFromVoice(const VoicePatch& v, const EffectSettings& e) {
+    suppressingParamCb_.store(true, std::memory_order_relaxed);
+    for (const auto& def : kDt81zControls) {
+        if (def.idStem == nullptr || def.idStem[0] == '\0')
+            continue;
+        const int ops = isPerOpTarget(def.target) ? 4 : 1;
+        for (int op = 1; op <= ops; ++op) {
+            const std::string id = dtParamId(def, op);
+            if (midiCc_.isLocked(id))
+                continue;
+            if (auto* p = apvts_.getParameter(id)) {
+                const float val = static_cast<float>(getVoiceControlValue(v, e, def, op));
+                p->setValueNotifyingHost(p->convertTo0to1(val));
+            }
+        }
+    }
+    suppressingParamCb_.store(false, std::memory_order_relaxed);
+}
+
+void OpenAMTX81ZProcessor::loadBundledPresets() {
+    banks_.clear();
+    struct Bundled { const char* id; const char* name; const char* data; int size; };
+    const Bundled list[] = {
+        {"tx81z_int",   "TX81Z Internal (I)", BinaryData::tx81z_factory_internal_syx, BinaryData::tx81z_factory_internal_syxSize},
+        {"tx81z_a",     "TX81Z Bank A",       BinaryData::tx81z_factory_bank_a_syx,   BinaryData::tx81z_factory_bank_a_syxSize},
+        {"tx81z_b",     "TX81Z Bank B",       BinaryData::tx81z_factory_bank_b_syx,   BinaryData::tx81z_factory_bank_b_syxSize},
+        {"tx81z_c",     "TX81Z Bank C",       BinaryData::tx81z_factory_bank_c_syx,   BinaryData::tx81z_factory_bank_c_syxSize},
+        {"tx81z_d",     "TX81Z Bank D",       BinaryData::tx81z_factory_bank_d_syx,   BinaryData::tx81z_factory_bank_d_syxSize},
+        {"dx7_rom1a",   "DX7 ROM1A (4-OP)",   BinaryData::tx81z_dx7_rom1a_4op_syx,    BinaryData::tx81z_dx7_rom1a_4op_syxSize},
+        {"dx7_rom1b",   "DX7 ROM1B (4-OP)",   BinaryData::tx81z_dx7_rom1b_4op_syx,    BinaryData::tx81z_dx7_rom1b_4op_syxSize},
+        {"dx7_rom2a",   "DX7 ROM2A (4-OP)",   BinaryData::tx81z_dx7_rom2a_4op_syx,    BinaryData::tx81z_dx7_rom2a_4op_syxSize},
+        {"dx7_rom2b",   "DX7 ROM2B (4-OP)",   BinaryData::tx81z_dx7_rom2b_4op_syx,    BinaryData::tx81z_dx7_rom2b_4op_syxSize},
+    };
+    for (const auto& b : list) {
+        const auto parsed = parseTx81zSysex(reinterpret_cast<const uint8_t*>(b.data), static_cast<size_t>(b.size));
+        VoiceBank vb;
+        vb.id = b.id;
+        vb.name = b.name;
+        vb.readOnly = true;
+        vb.voices = parsed.voices;
+        banks_.push_back(std::move(vb));
+    }
+
+    const auto perfsParsed = parseTx81zSysex(
+        reinterpret_cast<const uint8_t*>(BinaryData::tx81z_factory_perfs_syx),
+        static_cast<size_t>(BinaryData::tx81z_factory_perfs_syxSize));
+    for (size_t i = 0; i < std::min<size_t>(24, perfsParsed.perfs.size()); ++i)
+        cachedPerfs_[i] = perfsParsed.perfs[i];
+
+    // Load any saved user .syx banks.
+    const auto udir = userBanksFolder();
+    if (udir.isDirectory()) {
+        for (const auto& f : udir.findChildFiles(juce::File::findFiles, false, "*.syx")) {
+            juce::MemoryBlock mb;
+            if (!f.loadFileAsData(mb))
+                continue;
+            const auto p = parseTx81zSysex(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+            if (p.voices.empty())
+                continue;
+            VoiceBank vb;
+            vb.id = ("user_" + f.getFileNameWithoutExtension()).toStdString();
+            vb.name = ("User: " + f.getFileNameWithoutExtension()).toStdString();
+            vb.readOnly = false;
+            vb.voices = p.voices;
+            banks_.push_back(std::move(vb));
+        }
+    }
+}
+
+void OpenAMTX81ZProcessor::rebuildPatchManagerBanks() {
+    std::vector<suite::BankRecord> recs;
+    const bool useRom = romLoaded_.load(std::memory_order_relaxed);
+    for (size_t bi = 0; bi < banks_.size(); ++bi) {
+        const auto& vb = banks_[bi];
+        suite::BankRecord br;
+        br.id = vb.id;
+        br.name = vb.name;
+        br.kind = vb.readOnly
+            ? ((useRom && bi < 5) ? suite::BankKind::HardwareRom : suite::BankKind::Factory)
+            : suite::BankKind::User;
+        br.readOnly = vb.readOnly;
+        br.originalIndex = static_cast<int>(bi);
+        for (size_t si = 0; si < vb.voices.size(); ++si) {
+            suite::PatchRecord pr;
+            pr.bankId = br.id;
+            pr.bankIndex = static_cast<int>(bi);
+            pr.slotIndex = static_cast<int>(si);
+            pr.uri = br.id + "::" + juce::String(static_cast<int>(si));
+            pr.name = juce::String(vb.voices[si].name()).trimEnd();
+            if (pr.name.isEmpty())
+                pr.name = "INIT VOICE";
+            pr.stdCategory = suite::mapNativeCategoryToStandard({}, pr.name);
+            pr.contentHash = hashVoice(vb.voices[si]);
+            pr.readOnly = vb.readOnly;
+            br.patches.push_back(std::move(pr));
+        }
+        recs.push_back(std::move(br));
+    }
+    patchManager_.setBanks(std::move(recs));
+}
+
+bool OpenAMTX81ZProcessor::loadRomBytes(const uint8_t* data, size_t len, const juce::String& label, juce::String& outMsg) {
+    const RomMatch match = identifyTx81zRom(data, len);
+    if (!match.valid) {
+        outMsg = "Not a valid 64 KB Yamaha TX81Z firmware ROM.";
+        return false;
+    }
+    {
+        const juce::SpinLock::ScopedLockType guard(engineLock_);
+        board_.loadRom(data, len);
+        board_.initializeFactorySram();
+        board_.setTurboMidi(extSettings_.rt.turboMidi);
+        board_.powerOn(DiagBoot::None);
+        board_.finishBootGreeting();
+        romLoaded_.store(true, std::memory_order_relaxed);
+    }
+    {
+        const juce::SpinLock::ScopedLockType sg(snapLock_);
+        romVersion_ = match.version;
+        romPath_ = label.toStdString();
+        romSha256_ = match.sha256;
+        romCrcHex_ = formatHex32(match.crc32).toStdString();
+        cachedLcd_ = board_.lcd().snapshot();
+        cachedVoice_ = board_.readVoiceEditBuffer();
+        cachedEffects_ = board_.readEffectSettings();
+        for (size_t i = 0; i < 24; ++i)
+            cachedPerfs_[i] = unpackPmem76(board_.saveSram().data() + (0x6E45 - 0x6000) + i * kPmemPerfSize);
+    }
+    rebuildPatchManagerBanks();
+    outMsg = "Loaded " + juce::String(match.version);
+    lastSession_.markDirty();
+    return true;
+}
+
+bool OpenAMTX81ZProcessor::loadRomFile(const juce::File& file, juce::String& outMsg) {
+    if (!file.existsAsFile()) {
+        outMsg = "File does not exist.";
+        return false;
+    }
+    const auto ext = file.getFileExtension().toLowerCase();
+    if (ext == ".zip") {
+        juce::ZipFile zip(file);
+        for (int i = 0; i < zip.getNumEntries(); ++i) {
+            const auto* entry = zip.getEntry(i);
+            if (entry == nullptr || entry->uncompressedSize != static_cast<int64_t>(kRomSize))
+                continue;
+            std::unique_ptr<juce::InputStream> stream(zip.createStreamForEntry(i));
+            if (stream == nullptr)
+                continue;
+            juce::MemoryBlock mb;
+            stream->readIntoMemoryBlock(mb, static_cast<int>(kRomSize));
+            if (mb.getSize() == kRomSize
+                && loadRomBytes(static_cast<const uint8_t*>(mb.getData()), kRomSize, file.getFullPathName(), outMsg))
+                return true;
+        }
+        outMsg = "No valid 64 KB TX81Z ROM found inside ZIP.";
+        return false;
+    }
+    if (file.getSize() != static_cast<int64_t>(kRomSize)) {
+        outMsg = "Expected 65,536-byte 27C512 TX81Z ROM.";
+        return false;
+    }
+    juce::MemoryBlock mb;
+    if (!file.loadFileAsData(mb)) {
+        outMsg = "Could not read ROM file.";
+        return false;
+    }
+    return loadRomBytes(static_cast<const uint8_t*>(mb.getData()), mb.getSize(), file.getFullPathName(), outMsg);
+}
+
+bool OpenAMTX81ZProcessor::autoDiscoverAndLoadRom() {
+    const auto docs = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+    const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+    const juce::File dirs[] = {
+        docs.getChildFile("OpenAM-TX81Z").getChildFile("ROMs"),
+        docs.getChildFile("OpenAM-TX81Z").getChildFile("roms"),
+        docs.getChildFile("Alan Marcero").getChildFile("OpenAM-TX81Z").getChildFile("ROMs"),
+        home.getChildFile("Downloads"),
+        exeDir,
+    };
+    juce::String msg;
+    for (const auto& d : dirs) {
+        if (!d.isDirectory())
+            continue;
+        for (const auto& f : d.findChildFiles(juce::File::findFiles, false, "*.bin;*.rom;*.zip")) {
+            if (loadRomFile(f, msg))
+                return true;
+        }
+    }
+    return false;
+}
+
+bool OpenAMTX81ZProcessor::loadSysexOrDx7File(const juce::File& file, juce::String& outMsg) {
+    if (!file.existsAsFile()) {
+        outMsg = "File does not exist.";
+        return false;
+    }
+    juce::MemoryBlock mb;
+    if (!file.loadFileAsData(mb) || mb.getSize() == 0) {
+        outMsg = "Could not read file.";
+        return false;
+    }
+    const auto* raw = static_cast<const uint8_t*>(mb.getData());
+    const size_t len = mb.getSize();
+
+    auto tx = parseTx81zSysex(raw, len);
+    if (!tx.voices.empty()) {
+        if (tx.voices.size() == 1) {
+            const auto& v = tx.voices[0];
+            const juce::SpinLock::ScopedLockType guard(engineLock_);
+            if (romLoaded_.load(std::memory_order_relaxed)) board_.loadVoiceIntoEditBuffer(v);
+            if (!romLoaded_.load(std::memory_order_relaxed)) standalone_.loadVoice(v, "U", 0);
+            syncApvtsFromVoice(v, cachedEffects_);
+            outMsg = "Loaded voice: " + juce::String(v.name()).trimEnd();
+            return true;
+        }
+        VoiceBank vb;
+        vb.id = ("imp_" + file.getFileNameWithoutExtension()).toStdString();
+        vb.name = file.getFileNameWithoutExtension().toStdString();
+        vb.readOnly = false;
+        vb.voices = std::move(tx.voices);
+        banks_.push_back(std::move(vb));
+        rebuildPatchManagerBanks();
+        selectBankPatch(banks_.back().id, 0);
+        outMsg = "Imported TX81Z bank (" + juce::String(static_cast<int>(banks_.back().voices.size())) + " voices).";
+        return true;
+    }
+
+    std::vector<VoicePatch> dxVoices;
+    if (parseAndConvertDx7Bank(raw, len, dxVoices)) {
+        VoiceBank vb;
+        vb.id = ("dx7_" + file.getFileNameWithoutExtension()).toStdString();
+        vb.name = (file.getFileNameWithoutExtension() + " (4-OP)").toStdString();
+        vb.readOnly = false;
+        vb.voices = std::move(dxVoices);
+        banks_.push_back(std::move(vb));
+        rebuildPatchManagerBanks();
+        selectBankPatch(banks_.back().id, 0);
+        outMsg = "Converted DX7 bank to 4-OP (" + juce::String(static_cast<int>(banks_.back().voices.size())) + " voices).";
+        return true;
+    }
+    outMsg = "Unrecognized SysEx / DX7 bank file.";
+    return false;
+}
+
+bool OpenAMTX81ZProcessor::exportCurrentVoiceSysex(const juce::File& dest) {
+    const auto snap = readUiSnapshot();
+    const auto aced = encodeAcedSysex(snap.voice, 0);
+    const auto vced = encodeVcedSysex(snap.voice, 0);
+    std::vector<uint8_t> out;
+    out.insert(out.end(), aced.begin(), aced.end());
+    out.insert(out.end(), vced.begin(), vced.end());
+    return dest.replaceWithData(out.data(), out.size());
+}
+
+void OpenAMTX81ZProcessor::rebootHardware(DiagBoot diag) {
+    const juce::SpinLock::ScopedLockType guard(engineLock_);
+    clearHeldNotes();
+    if (!romLoaded_.load(std::memory_order_relaxed)) {
+        standalone_.reset();
+        return;
+    }
+    board_.powerOn(diag);
+    if (diag == DiagBoot::None)
+        board_.finishBootGreeting();
+    if (diag != DiagBoot::None)
+        board_.runMilliseconds(600.0);
+}
+
+void OpenAMTX81ZProcessor::initCurrentVoice() {
+    pushUndoSnapshot("init");
+    const VoicePatch init = makeInitVoice();
+    {
+        const juce::SpinLock::ScopedLockType guard(engineLock_);
+        if (romLoaded_.load(std::memory_order_relaxed)) board_.loadVoiceIntoEditBuffer(init);
+        if (!romLoaded_.load(std::memory_order_relaxed)) standalone_.loadVoice(init, "I", 0);
+    }
+    {
+        const juce::SpinLock::ScopedLockType sg(snapLock_);
+        cachedVoice_ = init;
+        cachedLcd_ = romLoaded_.load(std::memory_order_relaxed) ? board_.lcd().snapshot() : standalone_.lcdSnapshot();
+    }
+    syncApvtsFromVoice(init, cachedEffects_);
+    patchDirty_.store(true, std::memory_order_relaxed);
+    lastSession_.markDirty();
+}
+
+void OpenAMTX81ZProcessor::enableSysexNow() {
+    const juce::SpinLock::ScopedLockType guard(engineLock_);
+    if (romLoaded_.load(std::memory_order_relaxed))
+        board_.writeSram(0x756C, 0x01);
+    sysexEnabled_.store(true, std::memory_order_relaxed);
+}
+
+bool OpenAMTX81ZProcessor::selectBankPatch(const juce::String& bankId, int slotIndex) {
+    for (size_t bi = 0; bi < banks_.size(); ++bi) {
+        if (banks_[bi].id != bankId.toStdString())
+            continue;
+        if (slotIndex < 0 || slotIndex >= static_cast<int>(banks_[bi].voices.size()))
+            return false;
+        currentBankIdx_ = static_cast<int>(bi);
+        currentSlotIdx_ = slotIndex;
+        const VoicePatch& v = banks_[bi].voices[static_cast<size_t>(slotIndex)];
+        {
+            const juce::SpinLock::ScopedLockType guard(engineLock_);
+            const bool useRom = romLoaded_.load(std::memory_order_relaxed);
+            if (useRom && bi < 5 && slotIndex < 32) {
+                board_.selectVoiceDirect(static_cast<int>(bi * 32) + slotIndex);
+            }
+            if (useRom && (bi >= 5 || slotIndex >= 32)) {
+                board_.loadVoiceIntoEditBuffer(v);
+            }
+            if (!useRom) {
+                static constexpr const char* kPrefix[5] = {"I", "A", "B", "C", "D"};
+                const std::string tag = (bi < 5) ? kPrefix[bi] : "X";
+                standalone_.loadVoice(v, tag, slotIndex);
+            }
+        }
+        {
+            const juce::SpinLock::ScopedLockType sg(snapLock_);
+            cachedVoice_ = v;
+            cachedLcd_ = romLoaded_.load(std::memory_order_relaxed) ? board_.lcd().snapshot() : standalone_.lcdSnapshot();
+        }
+        syncApvtsFromVoice(v, cachedEffects_);
+        patchDirty_.store(false, std::memory_order_relaxed);
+        lastSession_.markDirty();
+        return true;
+    }
+    return false;
+}
+
+bool OpenAMTX81ZProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
+    return selectBankPatch(rec.bankId, rec.slotIndex);
+}
+
+void OpenAMTX81ZProcessor::stepPatch(int delta) {
+    if (banks_.empty() || banks_[static_cast<size_t>(currentBankIdx_)].voices.empty())
+        return;
+    const int n = static_cast<int>(banks_[static_cast<size_t>(currentBankIdx_)].voices.size());
+    const int next = (currentSlotIdx_ + delta + n) % n;
+    selectBankPatch(banks_[static_cast<size_t>(currentBankIdx_)].id, next);
+}
+
+bool OpenAMTX81ZProcessor::saveUserPatch(const juce::String& name, const juce::String&) {
+    auto snap = readUiSnapshot();
+    snap.voice.setName(name.substring(0, 10).toStdString());
+    int userIdx = -1;
+    for (size_t i = 0; i < banks_.size(); ++i) {
+        if (!banks_[i].readOnly) {
+            userIdx = static_cast<int>(i);
+            break;
+        }
+    }
+    if (userIdx < 0) {
+        VoiceBank vb;
+        vb.id = "user_default";
+        vb.name = "User Bank";
+        vb.readOnly = false;
+        vb.voices.assign(32, makeInitVoice());
+        banks_.push_back(std::move(vb));
+        userIdx = static_cast<int>(banks_.size() - 1);
+    }
+    const int slot = (currentBankIdx_ == userIdx) ? currentSlotIdx_ : 0;
+    banks_[static_cast<size_t>(userIdx)].voices[static_cast<size_t>(slot)] = snap.voice;
+    userBanksFolder().createDirectory();
+    const auto syx = encodeVmemBankSysex(banks_[static_cast<size_t>(userIdx)].voices);
+    userBanksFolder().getChildFile("Default.syx").replaceWithData(syx.data(), syx.size());
+    rebuildPatchManagerBanks();
+    patchDirty_.store(false, std::memory_order_relaxed);
+    return true;
+}
+
+juce::MemoryBlock OpenAMTX81ZProcessor::capturePatchMemory() const {
+    const auto snap = readUiSnapshot();
+    juce::MemoryBlock mb;
+    mb.append(snap.voice.vced.data(), snap.voice.vced.size());
+    mb.append(snap.voice.aced.data(), snap.voice.aced.size());
+    mb.append(&snap.voice.opEnableMask, 1);
+    mb.append(&snap.effects, sizeof(EffectSettings));
+    return mb;
+}
+
+void OpenAMTX81ZProcessor::applyPatchMemory(const juce::MemoryBlock& block) {
+    if (block.getSize() < kVcedSize + kAcedSize + 1)
+        return;
+    const auto* p = static_cast<const uint8_t*>(block.getData());
+    VoicePatch v = makeInitVoice();
+    std::memcpy(v.vced.data(), p, kVcedSize);
+    std::memcpy(v.aced.data(), p + kVcedSize, kAcedSize);
+    v.opEnableMask = p[kVcedSize + kAcedSize] & 0x0Fu;
+    EffectSettings e = cachedEffects_;
+    if (block.getSize() >= kVcedSize + kAcedSize + 1 + sizeof(EffectSettings))
+        std::memcpy(&e, p + kVcedSize + kAcedSize + 1, sizeof(EffectSettings));
+    {
+        const juce::SpinLock::ScopedLockType guard(engineLock_);
+        if (romLoaded_.load(std::memory_order_relaxed)) board_.loadVoiceIntoEditBuffer(v);
+        if (!romLoaded_.load(std::memory_order_relaxed)) {
+            standalone_.loadVoice(v, "U", currentSlotIdx_);
+            standalone_.setEffects(e);
+        }
+    }
+    syncApvtsFromVoice(v, e);
+}
+
+void OpenAMTX81ZProcessor::pushUndoSnapshot(const juce::String& tag) {
+    undoMgr_.pushSnapshot(capturePatchMemory(), tag);
+}
+
+bool OpenAMTX81ZProcessor::performUndo() {
+    juce::MemoryBlock mb;
+    if (!undoMgr_.undo(mb))
+        return false;
+    applyPatchMemory(mb);
+    return true;
+}
+
+bool OpenAMTX81ZProcessor::performRedo() {
+    juce::MemoryBlock mb;
+    if (!undoMgr_.redo(mb))
+        return false;
+    applyPatchMemory(mb);
+    return true;
+}
+
+void OpenAMTX81ZProcessor::selectAbSlot(int slot) {
+    abSlots_.selectSlot(slot, [this]() { return capturePatchMemory(); },
+                        [this](const juce::MemoryBlock& mb) { applyPatchMemory(mb); });
+}
+
+void OpenAMTX81ZProcessor::copyActiveAbToOther() {
+    abSlots_.copyActiveToOther([this]() { return capturePatchMemory(); });
+}
+
+void OpenAMTX81ZProcessor::setMasterVolumeDb(float db) {
+    if (auto* p = apvts_.getParameter("master_vol"))
+        p->setValueNotifyingHost(p->convertTo0to1(std::clamp(db, -36.0f, 6.0f)));
+}
+
+void OpenAMTX81ZProcessor::setLimiterMode(int mode) {
+    if (auto* p = apvts_.getParameter("limiter_mode"))
+        p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(std::clamp(mode, 0, 3))));
+}
+
+void OpenAMTX81ZProcessor::setMasterLocked(bool locked) {
+    masterLocked_.store(locked, std::memory_order_relaxed);
+    midiCc_.setLocked("master_vol", locked);
+    midiCc_.setLocked("limiter_mode", locked);
+}
+
+void OpenAMTX81ZProcessor::setPostFxEnabled(bool on) {
+    extSettings_.rt.postFx.enabled = on;
+    lastSession_.markDirty();
+}
+
+void OpenAMTX81ZProcessor::applyExtendedSettings(const suite::ExtendedSettings& s) {
+    extSettings_ = s;
+    board_.setTurboMidi(s.rt.turboMidi);
+    setMasterVolumeDb(s.rt.masterVolumeDb);
+    setLimiterMode(s.rt.limiterMode);
+    if (auto* p = apvts_.getParameter("ym3012_dac"))
+        p->setValueNotifyingHost(s.rt.authenticDac ? 1.0f : 0.0f);
+    lastSession_.markDirty();
+}
+
+int OpenAMTX81ZProcessor::getNumPrograms() {
+    return 128;
+}
+
+void OpenAMTX81ZProcessor::setCurrentProgram(int index) {
+    if (index < 0 || index >= 128)
+        return;
+    currentProgram_ = index;
+    const int bi = index / 32;
+    const int si = index % 32;
+    if (bi < static_cast<int>(banks_.size()))
+        selectBankPatch(banks_[static_cast<size_t>(bi)].id, si);
+}
+
+const juce::String OpenAMTX81ZProcessor::getProgramName(int index) {
+    const int bi = index / 32;
+    const int si = index % 32;
+    if (bi >= 0 && bi < static_cast<int>(banks_.size()) && si < static_cast<int>(banks_[static_cast<size_t>(bi)].voices.size()))
+        return juce::String(banks_[static_cast<size_t>(bi)].voices[static_cast<size_t>(si)].name()).trimEnd();
+    return "INIT VOICE";
+}
+
+juce::String OpenAMTX81ZProcessor::currentPatchDisplayName() const {
+    if (currentBankIdx_ >= 0 && currentBankIdx_ < static_cast<int>(banks_.size())) {
+        const auto& vb = banks_[static_cast<size_t>(currentBankIdx_)];
+        static constexpr const char* kPref[5] = {"I", "A", "B", "C", "D"};
+        const juce::String pfx = (currentBankIdx_ < 5) ? juce::String(kPref[currentBankIdx_]) : juce::String("P");
+        const int num = currentSlotIdx_ + 1;
+        const juce::String numStr = (num < 10) ? ("0" + juce::String(num)) : juce::String(num);
+        if (currentSlotIdx_ >= 0 && currentSlotIdx_ < static_cast<int>(vb.voices.size()))
+            return pfx + numStr + "  " + juce::String(vb.voices[static_cast<size_t>(currentSlotIdx_)].name()).trimEnd();
+    }
+    return "I01  GrandPiano";
+}
+
+void OpenAMTX81ZProcessor::getStateInformation(juce::MemoryBlock& destData) {
+    auto state = apvts_.copyState();
+    midiCc_.writeState(state);
+    auto root = std::make_unique<juce::XmlElement>("OpenAMTX81ZPluginState");
+    root->setAttribute("version", 1);
+    root->setAttribute("dt81zExpanded", dt81zExpanded_.load(std::memory_order_relaxed));
+    root->setAttribute("keyboardVisible", keyboardVisible_.load(std::memory_order_relaxed));
+    root->setAttribute("bankIdx", currentBankIdx_);
+    root->setAttribute("slotIdx", currentSlotIdx_);
+    root->setAttribute("opSelMask", selectedOpMask_.load(std::memory_order_relaxed));
+    if (auto apvXml = state.createXml())
+        root->addChildElement(apvXml.release());
+    if (auto extXml = extSettings_.toXml())
+        root->addChildElement(extXml.release());
+    if (auto abXml = abSlots_.toXml())
+        root->addChildElement(abXml.release());
+
+    {
+        const juce::SpinLock::ScopedLockType guard(engineLock_);
+        const auto sram = board_.saveSram();
+        juce::MemoryBlock sramMb(sram.data(), sram.size());
+        root->setAttribute("sram", sramMb.toBase64Encoding());
+    }
+    const auto patchMb = capturePatchMemory();
+    root->setAttribute("editPatch", patchMb.toBase64Encoding());
+    copyXmlToBinary(*root, destData);
+}
+
+void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes) {
+    if (lastSession_.shouldIgnoreIncomingState())
+        return;
+    const auto suppress = lastSession_.suppressMarkingDirty();
+    const auto root = getXmlFromBinary(data, sizeInBytes);
+    if (root == nullptr || !root->hasTagName("OpenAMTX81ZPluginState"))
+        return;
+
+    dt81zExpanded_.store(root->getBoolAttribute("dt81zExpanded", true), std::memory_order_relaxed);
+    keyboardVisible_.store(root->getBoolAttribute("keyboardVisible", true), std::memory_order_relaxed);
+    currentBankIdx_ = std::clamp(root->getIntAttribute("bankIdx", 0), 0, std::max(0, static_cast<int>(banks_.size()) - 1));
+    currentSlotIdx_ = std::max(0, root->getIntAttribute("slotIdx", 0));
+    selectedOpMask_.store(root->getIntAttribute("opSelMask", 1) & 0x0F, std::memory_order_relaxed);
+
+    if (const auto* apvXml = root->getChildByName(apvts_.state.getType())) {
+        const auto tree = juce::ValueTree::fromXml(*apvXml);
+        if (tree.isValid()) {
+            suppressingParamCb_.store(true, std::memory_order_relaxed);
+            apvts_.replaceState(tree);
+            midiCc_.restoreState(tree);
+            suppressingParamCb_.store(false, std::memory_order_relaxed);
+        }
+    }
+    if (const auto* extXml = root->getChildByName("OpenAMExtendedSettings"))
+        extSettings_.fromXml(extXml);
+    if (const auto* abXml = root->getChildByName("OpenAMAbCompare"))
+        abSlots_.fromXml(abXml);
+
+    const auto sramB64 = root->getStringAttribute("sram");
+    if (sramB64.isNotEmpty() && romLoaded_.load(std::memory_order_relaxed)) {
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding(sramB64) && mb.getSize() == TX81ZBoard::SRAM_SIZE) {
+            const juce::SpinLock::ScopedLockType guard(engineLock_);
+            board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+            board_.writeSram(0x756C, 0x01); // Ensure SysEx remains responsive after restore.
+        }
+    }
+    const auto editB64 = root->getStringAttribute("editPatch");
+    if (editB64.isNotEmpty()) {
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding(editB64))
+            applyPatchMemory(mb);
+    }
+}
+
+void OpenAMTX81ZProcessor::setSnapshotShowcase(const VoicePatch& v, uint8_t ledMask, uint8_t voiceMask,
+                                               int pitchBend14, int modWheel7, const std::vector<int>& heldNotes,
+                                               bool freezeScope) {
+    freezeScope_.store(freezeScope, std::memory_order_relaxed);
+    ledMask_.store(ledMask, std::memory_order_relaxed);
+    voiceMask_.store(voiceMask, std::memory_order_relaxed);
+    for (int i = 0; i < 8; ++i)
+        voiceLevels_[static_cast<size_t>(i)].store(((voiceMask & (1u << i)) != 0) ? static_cast<uint8_t>(92 - i * 8) : 0u,
+                                                   std::memory_order_relaxed);
+    const bool anyVoice = (voiceMask != 0);
+    peakL_.store(anyVoice ? (heldNotes.empty() ? 0.48f : 0.72f) : 0.0f, std::memory_order_relaxed);
+    peakR_.store(anyVoice ? (heldNotes.empty() ? 0.44f : 0.68f) : 0.0f, std::memory_order_relaxed);
+    pitchBendNow_.store(pitchBend14, std::memory_order_relaxed);
+    modWheelNow_.store(modWheel7, std::memory_order_relaxed);
+    clearHeldNotes();
+    for (int n : heldNotes)
+        recordHeldNote(static_cast<uint8_t>(std::clamp(n, 0, 127)), true);
+    if (freezeScope) {
+        for (int i = 0; i < 128; ++i) {
+            const float ph = static_cast<float>(i) * 0.147f;
+            scopeBuf_[static_cast<size_t>(i)] = 0.72f * std::sin(ph + 1.4f * std::sin(ph * 2.0f));
+        }
+        scopeWritePos_ = 0;
+    }
+    const juce::SpinLock::ScopedLockType sg(snapLock_);
+    cachedVoice_ = v;
+    if (romLoaded_.load(std::memory_order_relaxed)) {
+        cachedLcd_ = HD44780::fromStrings("PLAY SINGLE     ", "C15  LatelyBass ");
+    }
+    if (!romLoaded_.load(std::memory_order_relaxed)) {
+        cachedLcd_ = HD44780::fromStrings("PLAY (NO ROM)   ", "C15  LatelyBass ");
+    }
+    syncApvtsFromVoice(v, cachedEffects_);
+}
+
+UiSnapshot OpenAMTX81ZProcessor::readUiSnapshot() const {
+    UiSnapshot s;
+    {
+        const juce::SpinLock::ScopedLockType sg(snapLock_);
+        s.lcd = cachedLcd_;
+        s.voice = cachedVoice_;
+        s.effects = cachedEffects_;
+        s.perfs = cachedPerfs_;
+        s.romVersion = romVersion_;
+        s.romPath = romPath_;
+    }
+    s.ledMask = ledMask_.load(std::memory_order_relaxed);
+    s.voiceMask = voiceMask_.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < 8; ++i)
+        s.voiceLevels[i] = voiceLevels_[i].load(std::memory_order_relaxed);
+    const int wp = scopeWritePos_ & 127;
+    for (int i = 0; i < 128; ++i)
+        s.scope[static_cast<size_t>(i)] = scopeBuf_[static_cast<size_t>((wp + i) & 127)];
+    s.peakL = peakL_.load(std::memory_order_relaxed);
+    s.peakR = peakR_.load(std::memory_order_relaxed);
+    s.grDb = limiter_.gainReductionDb();
+    s.clipped = limiter_.clipped();
+    s.cpuPct = cpuPct_.load(std::memory_order_relaxed);
+    s.pitchBend14 = pitchBendNow_.load(std::memory_order_relaxed);
+    s.modWheel7 = modWheelNow_.load(std::memory_order_relaxed);
+    s.heldNotesLo = heldNotesLo_.load(std::memory_order_relaxed);
+    s.heldNotesHi = heldNotesHi_.load(std::memory_order_relaxed);
+    s.romLoaded = romLoaded_.load(std::memory_order_relaxed);
+    s.sysexEnabled = sysexEnabled_.load(std::memory_order_relaxed);
+    s.midiRcvCh = midiRcvCh_.load(std::memory_order_relaxed);
+    s.mode = mode_.load(std::memory_order_relaxed);
+    s.patchDisplay = currentPatchDisplayName().toStdString();
+    s.patchDirty = patchDirty_.load(std::memory_order_relaxed);
+    return s;
+}
+
+suite::HardwareRomInfo OpenAMTX81ZProcessor::buildHardwareRomInfo(std::function<void()> onBrowse) {
+    suite::HardwareRomInfo info;
+    info.isHardwareEmulator = true;
+    info.expectedFiles = "TX81Z-v1.6.bin (65,536 B, 27C512; v1.0-v1.6 supported)";
+    {
+        const juce::SpinLock::ScopedLockType sg(snapLock_);
+        info.loadedPath = romPath_;
+        info.sha256 = romSha256_;
+        info.crc32Hex = romCrcHex_;
+        info.firmwareRevision = romVersion_;
+    }
+    info.dspTelemetry = "HD63B03XP 1.79 MHz | YM2414 OPZ 55.93 kHz";
+    info.onBrowseRom = std::move(onBrowse);
+    return info;
+}
+
+juce::AudioProcessorEditor* OpenAMTX81ZProcessor::createEditor() {
+    return new OpenAMTX81ZEditor(*this);
+}
+
+} // namespace tx81z
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
+    return new tx81z::OpenAMTX81ZProcessor();
+}

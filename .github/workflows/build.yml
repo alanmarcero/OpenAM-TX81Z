@@ -1,0 +1,185 @@
+name: Build & Verify OpenAM-TX81Z
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unit-tests:
+    name: Pure C++20 Core Tests (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure pure C++20 tests
+        run: cmake -B build-tests -DCMAKE_BUILD_TYPE=Release -DOPENAM_TX81Z_BUILD_PLUGIN=OFF -DOPENAM_TX81Z_BUILD_TESTS=ON
+      - name: Build pure C++20 tests
+        run: cmake --build build-tests -j 4
+      - name: Run CTest
+        run: ctest --test-dir build-tests --output-on-failure
+
+  windows:
+    name: Windows (VST3 + CLAP + Standalone)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -First 1).Trim()
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENAM_TX81Z_BUILD_PLUGIN=ON -DOPENAM_TX81Z_BUILD_TESTS=OFF -DOPENAM_TX81Z_BUILD_SHOT=OFF
+      - name: Build VST3, CLAP, Standalone
+        run: cmake --build build --config Release --target OpenAM_TX81Z_VST3 OpenAM_TX81Z_CLAP OpenAM_TX81Z_Standalone -j 4
+      - name: Download pluginval
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_Windows.zip" -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+      - name: Run pluginval (strictness 8)
+        shell: pwsh
+        run: |
+          $vst3 = Get-ChildItem -Path build -Filter "OpenAM-TX81Z.vst3" -Recurse | Select-Object -First 1
+          .\pluginval\pluginval.exe --strictness-level 8 --validate-in-process --validate $vst3.FullName
+      - name: Package Windows Release Zip
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $stage = "OpenAM-TX81Z-v$v-Windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $vst3 = Get-ChildItem -Path build -Filter "OpenAM-TX81Z.vst3" -Recurse | Select-Object -First 1
+          $exe = Get-ChildItem -Path build -Filter "OpenAM-TX81Z.exe" -Recurse | Select-Object -First 1
+          $clap = Get-ChildItem -Path build -Filter "OpenAM-TX81Z.clap" -Recurse | Select-Object -First 1
+          Copy-Item -Recurse $vst3.FullName "$stage/"
+          Copy-Item $exe.FullName "$stage/"
+          if ($clap) { Copy-Item -Recurse $clap.FullName "$stage/" }
+          Copy-Item README.md, LICENSE "$stage/"
+          Copy-Item presets/README.md "$stage/PRESETS-README.md"
+          Copy-Item third_party/ymfm/LICENSE "$stage/YMFM-LICENSE.txt"
+          Copy-Item fonts/OFL-*.txt "$stage/"
+          Compress-Archive -Path $stage -DestinationPath "$stage.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenAM-TX81Z-Windows
+          path: OpenAM-TX81Z-v*-Windows-x64.zip
+
+  macos:
+    name: macOS Universal (arm64 + x86_64 VST3 / AU / CLAP / Standalone + PKG)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read Version
+        id: ver
+        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Configure Universal
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DOPENAM_TX81Z_BUILD_PLUGIN=ON -DOPENAM_TX81Z_BUILD_TESTS=OFF -DOPENAM_TX81Z_BUILD_SHOT=OFF
+      - name: Build VST3, AU, CLAP, Standalone
+        run: cmake --build build --target OpenAM_TX81Z_VST3 OpenAM_TX81Z_AU OpenAM_TX81Z_CLAP OpenAM_TX81Z_Standalone -j 4
+      - name: Verify Universal lipo & codesign
+        run: |
+          ARTEFACTS="build/OpenAM_TX81Z_artefacts/Release"
+          for bin in \
+            "$ARTEFACTS/VST3/OpenAM-TX81Z.vst3/Contents/MacOS/OpenAM-TX81Z" \
+            "$ARTEFACTS/AU/OpenAM-TX81Z.component/Contents/MacOS/OpenAM-TX81Z" \
+            "$ARTEFACTS/CLAP/OpenAM-TX81Z.clap/Contents/MacOS/OpenAM-TX81Z" \
+            "$ARTEFACTS/Standalone/OpenAM-TX81Z.app/Contents/MacOS/OpenAM-TX81Z"; do
+            lipo -info "$bin"
+            lipo -info "$bin" | grep -q "arm64"
+            lipo -info "$bin" | grep -q "x86_64"
+          done
+          codesign --verify --deep --strict "$ARTEFACTS/VST3/OpenAM-TX81Z.vst3"
+          codesign --verify --deep --strict "$ARTEFACTS/AU/OpenAM-TX81Z.component"
+          codesign --verify --deep --strict "$ARTEFACTS/CLAP/OpenAM-TX81Z.clap"
+          codesign --verify --deep --strict "$ARTEFACTS/Standalone/OpenAM-TX81Z.app"
+      - name: Validate AU with auval
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/OpenAM_TX81Z_artefacts/Release/AU/OpenAM-TX81Z.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aumu T81z Amrc
+          rm -rf ~/Library/Audio/Plug-Ins/Components/OpenAM-TX81Z.component
+      - name: Package macOS Zip and PKG
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          ARTEFACTS="build/OpenAM_TX81Z_artefacts/Release"
+          STAGE="OpenAM-TX81Z-v${V}-macOS-Universal"
+          mkdir -p "$STAGE"
+          cp -R "$ARTEFACTS/VST3/OpenAM-TX81Z.vst3" "$STAGE/"
+          cp -R "$ARTEFACTS/AU/OpenAM-TX81Z.component" "$STAGE/"
+          cp -R "$ARTEFACTS/CLAP/OpenAM-TX81Z.clap" "$STAGE/"
+          cp -R "$ARTEFACTS/Standalone/OpenAM-TX81Z.app" "$STAGE/"
+          cp README.md LICENSE "$STAGE/"
+          cp presets/README.md "$STAGE/PRESETS-README.md"
+          cp third_party/ymfm/LICENSE "$STAGE/YMFM-LICENSE.txt"
+          cp fonts/OFL-*.txt "$STAGE/"
+          ditto -c -k --sequesterRsrc --keepParent "$STAGE" "${STAGE}.zip"
+          bash packaging/macos/build_pkg.sh "$ARTEFACTS" "OpenAM-TX81Z-v${V}-macOS-Universal.pkg" "$V"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenAM-TX81Z-macOS
+          path: |
+            OpenAM-TX81Z-v*-macOS-Universal.zip
+            OpenAM-TX81Z-v*-macOS-Universal.pkg
+
+  linux:
+    name: Linux (VST3 + LV2 + CLAP + Standalone)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install JUCE Linux Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip unzip libasound2-dev libjack-jackd2-dev libfreetype6-dev libfontconfig1-dev \
+            libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev \
+            libgl1-mesa-dev libcurl4-openssl-dev xvfb
+      - name: Read Version
+        id: ver
+        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENAM_TX81Z_BUILD_PLUGIN=ON -DOPENAM_TX81Z_BUILD_TESTS=OFF -DOPENAM_TX81Z_BUILD_SHOT=OFF
+      - name: Build VST3, LV2, CLAP, Standalone
+        run: cmake --build build --target OpenAM_TX81Z_VST3 OpenAM_TX81Z_LV2 OpenAM_TX81Z_CLAP OpenAM_TX81Z_Standalone -j 4
+      - name: Download & Run pluginval (strictness 8)
+        run: |
+          curl -sSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_Linux.zip"
+          unzip -o pluginval.zip -d pluginval
+          chmod +x pluginval/pluginval
+          xvfb-run -a ./pluginval/pluginval --strictness-level 8 --validate-in-process --validate "build/OpenAM_TX81Z_artefacts/Release/VST3/OpenAM-TX81Z.vst3"
+      - name: Package Linux Zip
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          ARTEFACTS="build/OpenAM_TX81Z_artefacts/Release"
+          STAGE="OpenAM-TX81Z-v${V}-Linux-x64"
+          mkdir -p "$STAGE"
+          cp -R "$ARTEFACTS/VST3/OpenAM-TX81Z.vst3" "$STAGE/"
+          cp -R "$ARTEFACTS/LV2/OpenAM-TX81Z.lv2" "$STAGE/"
+          cp -R "$ARTEFACTS/CLAP/OpenAM-TX81Z.clap" "$STAGE/"
+          cp "$ARTEFACTS/Standalone/OpenAM-TX81Z" "$STAGE/"
+          cp README.md LICENSE "$STAGE/"
+          cp presets/README.md "$STAGE/PRESETS-README.md"
+          cp third_party/ymfm/LICENSE "$STAGE/YMFM-LICENSE.txt"
+          cp fonts/OFL-*.txt "$STAGE/"
+          (cd "$STAGE" && zip -r -y "../${STAGE}.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenAM-TX81Z-Linux
+          path: OpenAM-TX81Z-v*-Linux-x64.zip
+
+  release:
+    name: Publish GitHub Release Assets
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ unit-tests, windows, macos, linux ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

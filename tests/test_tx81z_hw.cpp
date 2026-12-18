@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "DumpPath.h"
+#include "dsp/TX81ZStandaloneEngine.h"
 #include "hw/HD63B03XP.h"
 #include "hw/TX81ZBoard.h"
 
@@ -145,10 +146,83 @@ void testCpuPrimitives() {
     check((cpu.readByte(0x0017)) == 0x8D, "P6DR merges latch & switch bits");
 }
 
+void testOpzFixedFreqAndEgShift() {
+    constexpr double kNative = tx81z::Ym2414Synth::NATIVE_RATE_HZ;
+    auto configureMonoAlg7 = [](tx81z::Ym2414Synth& opz) {
+        opz.reset();
+        opz.setAuthenticDac(false);
+        opz.writeAddress(0x0A); opz.writeData(0x04); // mono/pan mode
+        opz.writeAddress(0x15); opz.writeData(0x01); // enable $30 latch
+        opz.writeAddress(0x30); opz.writeData(0x01); // mono centered (L+R)
+        opz.writeAddress(0x15); opz.writeData(0x00);
+        opz.writeAddress(0x20); opz.writeData(0x07); // ALG=7 (all carriers)
+    };
+
+    // TX81Z-001: fixed-frequency phase step (10.10 fixed-point, >> 2 not >> 12).
+    struct FixCase { uint8_t reg40; double expectedHz; const char* label; };
+    const FixCase fixCases[] = {
+        { 0x0F, 240.0, "YM2414 FIX 240 Hz (rg=0 fxf=15 fine=0)" },
+        { 0x2F, 960.0, "YM2414 FIX 960 Hz (rg=2 fxf=15 fine=0)" },
+    };
+    for (const auto& c : fixCases) {
+        tx81z::Ym2414Synth opz;
+        configureMonoAlg7(opz);
+        opz.writeAddress(0x40 + 24); opz.writeData(c.reg40);
+        opz.writeAddress(0x40 + 24); opz.writeData(0x80); // sine, fine=0
+        opz.writeAddress(0x60 + 24); opz.writeData(0x08); // TL=8
+        opz.writeAddress(0x80 + 24); opz.writeData(0x3F); // FIX=1, AR=31
+        opz.writeAddress(0xA0 + 24); opz.writeData(0x00); // D1R=0
+        opz.writeAddress(0xE0 + 24); opz.writeData(0x0F); // RR=15
+        opz.writeAddress(0x08); opz.writeData(0x40);      // key-on OP1 (slot 24)
+        std::vector<float> buf(static_cast<size_t>(kNative * 0.25), 0.0f);
+        for (float& s : buf) {
+            float l = 0.0f, r = 0.0f;
+            opz.generateNative(l, r);
+            s = l;
+        }
+        const double hz = estimateFreqHz(buf.data(), buf.size(), kNative);
+        const double cents = (hz > 1.0) ? (1200.0 * std::log2(hz / c.expectedHz)) : 9999.0;
+        std::printf("  %s -> %.3f Hz (%.2f cents)\n", c.label, hz, cents);
+        check(std::fabs(cents) < 1.0, c.label);
+    }
+
+    // TX81Z-002: eg_shift is fixed off on TX81Z OP1 (slot 24), active on OP4 (slot 0).
+    auto renderEgsTailPeak = [&](uint8_t slot, uint8_t keyMask) -> float {
+        tx81z::Ym2414Synth opz;
+        configureMonoAlg7(opz);
+        opz.writeAddress(static_cast<uint8_t>(0x40 + slot)); opz.writeData(0x01); // MUL=1
+        opz.writeAddress(static_cast<uint8_t>(0x40 + slot)); opz.writeData(0x80); // sine
+        opz.writeAddress(static_cast<uint8_t>(0x60 + slot)); opz.writeData(0x00); // TL=0
+        opz.writeAddress(static_cast<uint8_t>(0x80 + slot)); opz.writeData(0x1F); // AR=31
+        opz.writeAddress(static_cast<uint8_t>(0xA0 + slot)); opz.writeData(0x18); // D1R=24
+        opz.writeAddress(static_cast<uint8_t>(0xC0 + slot)); opz.writeData(0x00); // D2R=0
+        opz.writeAddress(static_cast<uint8_t>(0xC0 + slot)); opz.writeData(0xE0); // EGS=3, rev=0
+        opz.writeAddress(static_cast<uint8_t>(0xE0 + slot)); opz.writeData(0xFF); // D1L=15, RR=15
+        opz.writeAddress(0x28); opz.writeData(0x4A);                              // A4 KC
+        opz.writeAddress(0x08); opz.writeData(keyMask);
+        const size_t total = static_cast<size_t>(kNative * 0.25);
+        float tailPeak = 0.0f;
+        for (size_t i = 0; i < total; ++i) {
+            float l = 0.0f, r = 0.0f;
+            opz.generateNative(l, r);
+            if (i + 1024 >= total)
+                tailPeak = std::max(tailPeak, std::fabs(l));
+        }
+        return tailPeak;
+    };
+    const float op4Tail = renderEgsTailPeak(0, 0x08);  // slot 0 = TX81Z OP4
+    const float op1Tail = renderEgsTailPeak(24, 0x40); // slot 24 = TX81Z OP1
+    std::printf("  YM2414 EGS=3 tail peak: OP4(slot 0)=%.4f OP1(slot 24)=%.4f\n", op4Tail, op1Tail);
+    // Full-scale single carrier peak is 0.25; sustain 0x3E0 shifted by EGS=3 (0x7C = -11.6 dB) -> ~0.065.
+    check(op4Tail > 0.05f && op4Tail < 0.08f, "YM2414 EGS=3 active (~-11.6 dB) on OP4 (slot 0)");
+    check(op1Tail < 0.001f, "YM2414 EGS=3 masked off on OP1 (slot 24)");
+}
+
 } // namespace
 
 int main() {
     testCpuPrimitives();
+    testOpzFixedFreqAndEgShift();
 
     const auto rom = loadV16Rom();
     if (rom.empty()) {
@@ -209,6 +283,49 @@ int main() {
         const double cents = (hz > 1.0) ? (1200.0 * std::log2(hz / 440.0)) : 9999.0;
         std::printf("SR=%.0f A4=%.3f Hz (%.2f cents)\n", sr, hz, cents);
         check(std::fabs(cents) < 0.5, "A4 tuning within 0.5 cents");
+    }
+
+    // TX81Z-004: Standalone vs ROM carrier RMS level across OUT = 99..5 (max velocity, KVS=0).
+    {
+        auto rmsSteady = [](const std::vector<float>& buf) -> double {
+            const size_t s0 = buf.size() / 4;
+            const size_t s1 = (buf.size() * 3) / 4;
+            double acc = 0.0;
+            for (size_t i = s0; i < s1; ++i)
+                acc += static_cast<double>(buf[i]) * static_cast<double>(buf[i]);
+            return std::sqrt(acc / static_cast<double>(s1 - s0));
+        };
+        tx81z::TX81ZStandaloneEngine sa;
+        const uint8_t outLevels[] = {99, 90, 70, 50, 30, 20, 10, 5};
+        for (uint8_t out : outLevels) {
+            auto v = tx81z::makeInitVoice();
+            v.vced[3 * 13 + 9] = 0;   // OP1 KVS = 0
+            v.vced[3 * 13 + 10] = out; // OP1 OUT
+            board.loadVoiceIntoEditBuffer(v);
+            board.sendMidiNoteOn(0, 69, 127);
+            std::vector<float> rl(9600, 0.0f), rr(9600, 0.0f);
+            board.processAudio(rl.data(), rr.data(), 9600, 48000.0);
+            board.sendMidiNoteOff(0, 69);
+            board.runMilliseconds(80.0);
+
+            sa.reset();
+            sa.loadVoice(v, "INT", 0);
+            sa.noteOn(69, 127);
+            std::vector<float> sl(9600, 0.0f), sr(9600, 0.0f);
+            sa.processAudio(sl.data(), sr.data(), 9600, 48000.0);
+
+            const double romRms = rmsSteady(rl);
+            const double saRms = rmsSteady(sl);
+            if (romRms < 1e-5 && saRms < 1e-5) {
+                std::printf("  OUT=%2u ROM_rms=%.5f SA_rms=%.5f (both at quantization floor)\n", out, romRms, saRms);
+                continue;
+            }
+            const double diffDb = (romRms > 1e-6 && saRms > 1e-6)
+                ? (20.0 * std::log10(saRms / romRms)) : 999.0;
+            std::printf("  OUT=%2u ROM_rms=%.5f SA_rms=%.5f diff=%.2f dB\n", out, romRms, saRms, diffDb);
+            check(std::fabs(diffDb) <= 0.75, "Standalone vs ROM OUT->TL within 0.75 dB");
+        }
+        board.loadVoiceIntoEditBuffer(init);
     }
 
     // 10-voice stealing test exercising OPZ envelope-end IRQ.

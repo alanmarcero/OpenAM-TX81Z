@@ -492,10 +492,11 @@ double tx81zFrequencyRatio(uint8_t crs0to63, uint8_t fine0to15) {
 }
 
 double tx81zFixedHz(uint8_t crs0to63, uint8_t fine0to15, uint8_t fixRange0to7) {
-    const uint8_t mul = crs0to63 >> 2;
-    const double base = (mul == 0) ? 8.0 : static_cast<double>(mul * 16);
-    const double hz = base + static_cast<double>(fine0to15 & 0x0F) * ((mul == 0) ? 0.5 : 1.0);
-    return hz * static_cast<double>(1u << (fixRange0to7 & 0x07));
+    const uint8_t packed = static_cast<uint8_t>((((fixRange0to7 & 0x07u) << 4) + (crs0to63 & 0x3Fu)) & 0x7Fu);
+    const uint8_t rg = (packed >> 4) & 0x07u;
+    const uint8_t fxf = packed & 0x0Fu;
+    const uint32_t base = (fxf == 0) ? 8u : (static_cast<uint32_t>(fxf) << 4);
+    return static_cast<double>((base | (fine0to15 & 0x0Fu)) << rg);
 }
 
 } // namespace tx81z

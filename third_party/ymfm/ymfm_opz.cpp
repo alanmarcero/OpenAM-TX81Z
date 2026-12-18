@@ -419,7 +419,8 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 		cache.eg_rate[EG_REVERB] = std::min<uint32_t>(effective_rate(reverb * 4 + 2, ksrval), cache.eg_rate[EG_REVERB]);
 
 	// set the envelope shift; TX81Z manual says operator 1 shift is fixed at "off"
-	cache.eg_shift = ((opoffs & 0x18) == 0) ? 0 : op_eg_shift(opoffs);
+	// (opoffs 24..31 = slot 3 = TX81Z OP1; opoffs 0..7 = slot 0 = TX81Z OP4).
+	cache.eg_shift = ((opoffs & 0x18) == 0x18) ? 0 : op_eg_shift(opoffs);
 }
 
 
@@ -445,13 +446,13 @@ uint32_t opz_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 		freq <<= op_fix_range(opoffs);
 
 		// there is not enough resolution in the plain phase step to track the
-		// full range of frequencies, so we keep a per-operator sub step with an
-		// additional 12 bits of resolution; this calculation gives us, for
+		// full range of frequencies, so we keep a per-operator sub step with 2
+		// fractional bits (matching 10.10 fixed-point m_phase); this gives, for
 		// example, a frequency of 8.0009Hz when 8Hz is requested
 		uint32_t substep = m_phase_substep[opoffs];
 		substep += 75 * freq;
-		phase_step = substep >> 12;
-		m_phase_substep[opoffs] = substep & 0xfff;
+		phase_step = substep >> 2;
+		m_phase_substep[opoffs] = substep & 0x03;
 
 		// detune/multiple occupy the same space as fix_range/fix_frequency so
 		// don't apply them in addition

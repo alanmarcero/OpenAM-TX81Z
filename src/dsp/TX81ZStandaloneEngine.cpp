@@ -14,14 +14,15 @@ constexpr uint8_t kWireToOpzOffset[4] = { 0, 8, 16, 24 };
 // OPM/OPZ key-code note nibble table (C#=0, D=1, D#=2, E=4, F=5, F#=6, G=8, G#=9, A=10, A#=12, B=13, C=14).
 constexpr uint8_t kSemiToKcNibble[12] = { 0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14 };
 
-// TX81Z OUT (0..99) -> OPZ TL (127..0, 0.75 dB/step), monotone logarithmic curve matching DX/OPZ response.
+constexpr uint8_t kOutToTlLow20[20] = {
+    127, 122, 118, 114, 110, 107, 104, 102, 100, 98,
+    96,  94,  92,  90,  88,  86,  85,  84,  82,  81,
+};
+
+// TX81Z OUT (0..99) -> OPZ TL (127..0, 0.75 dB/step) matching ROM B1:$9FA8/$9FD9.
 uint8_t outLevelToTl(uint8_t out0to99, uint8_t velocity, uint8_t kvs0to7) {
-    if (out0to99 == 0)
-        return 127;
-    // Scale 0..99 across ~0..99 dB (0.75 dB/step -> ~127..0), with 90 -> 9 (TX81Z INIT level).
-    int tl = static_cast<int>(std::lround((99.0 - static_cast<double>(std::min<uint8_t>(out0to99, 99))) * 1.15));
-    if (out0to99 < 20)
-        tl += static_cast<int>((20 - out0to99) * 1);
+    const uint8_t out = std::min<uint8_t>(out0to99, 99);
+    int tl = (out < 20) ? static_cast<int>(kOutToTlLow20[out]) : (99 - static_cast<int>(out));
     if (kvs0to7 > 0) {
         const double velNorm = static_cast<double>(std::min<uint8_t>(velocity, 127)) / 127.0;
         const double depth = static_cast<double>(kvs0to7) * 5.2;
@@ -49,7 +50,13 @@ uint8_t encodeOpzKeyMask(uint8_t opEnableMask) {
 }
 
 uint8_t lfsToOpzLfrq(uint8_t lfs0to99) {
-    return static_cast<uint8_t>(std::clamp(40 + static_cast<int>(lfs0to99) * 2, 0, 255));
+    const uint8_t lfs = std::min<uint8_t>(lfs0to99, 99);
+    if (lfs == 0)
+        return 0;
+    // OPZ LFRQ steps 16/octave to 255 (~52.9 Hz); TX81Z LFS follows a quadratic rate curve (~LFS^2).
+    const int idx = (static_cast<int>(lfs) * 255) / 99;
+    const double lfrq = 255.0 + 32.0 * std::log2(static_cast<double>(idx) / 255.0);
+    return static_cast<uint8_t>(std::clamp(static_cast<int>(std::ceil(lfrq)), 0, 255));
 }
 
 } // namespace
@@ -151,12 +158,13 @@ void TX81ZStandaloneEngine::uploadChannelPatch(int ch, uint8_t velocity) {
         const uint8_t rev = voice_.aced[20] & 0x07u;
 
         const uint8_t dt2Mul = crsToDt2Mul(crs);
-        const uint8_t mul = (fix != 0) ? (crs & 0x0Fu) : (dt2Mul & 0x0Fu);
         const uint8_t dt2 = (fix != 0) ? 0u : ((dt2Mul >> 4) & 0x03u);
-        const uint8_t dt1OrFix = (fix != 0) ? fixrg : encodeDt1(det);
+        const uint8_t reg40 = (fix != 0)
+            ? static_cast<uint8_t>(((fixrg << 4) + crs) & 0x7Fu)
+            : static_cast<uint8_t>(((encodeDt1(det) & 0x07u) << 4) | (dt2Mul & 0x0Fu));
 
         synth_.writeAddress(static_cast<uint8_t>(0x40 + slot));
-        synth_.writeData(static_cast<uint8_t>(((dt1OrFix & 0x07u) << 4) | (mul & 0x0Fu)));
+        synth_.writeData(reg40);
         synth_.writeAddress(static_cast<uint8_t>(0x40 + slot));
         synth_.writeData(static_cast<uint8_t>(0x80u | (osw << 4) | fine));
 

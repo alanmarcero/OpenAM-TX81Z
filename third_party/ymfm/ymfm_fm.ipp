@@ -476,8 +476,8 @@ int32_t fm_operator<RegisterType>::compute_volume(uint32_t phase, uint32_t am_of
 	// the low 10 bits of phase represents a full 2*PI period over
 	// the full sin wave
 
-	// early out if the envelope is effectively off
-	if (m_env_attenuation > EG_QUIET)
+	// early out if the envelope is effectively off (skip when eg_shift compresses the range)
+	if (m_cache.eg_shift == 0 && m_env_attenuation > EG_QUIET)
 		return 0;
 
 	// get the absolute value of the sin, as attenuation, as a 4.8 fixed point value

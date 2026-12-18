@@ -46,6 +46,135 @@ bool isVoiceLegal(const tx81z::VoicePatch& v) {
     return copy.vced == v.vced && copy.aced == v.aced;
 }
 
+double estimateFreqHz(const float* buf, size_t n, double sampleRate) {
+    const size_t start = n / 3;
+    const size_t end = (n * 5) / 6;
+    int crossings = 0;
+    double first = 0.0;
+    double last = 0.0;
+    for (size_t i = start + 1; i < end; ++i) {
+        if (buf[i - 1] <= 0.0f && buf[i] > 0.0f) {
+            const double frac = -static_cast<double>(buf[i - 1]) / static_cast<double>(buf[i] - buf[i - 1]);
+            const double pos = static_cast<double>(i - 1) + frac;
+            if (crossings == 0)
+                first = pos;
+            last = pos;
+            ++crossings;
+        }
+    }
+    if (crossings < 6 || last <= first)
+        return 0.0;
+    return sampleRate * static_cast<double>(crossings - 1) / (last - first);
+}
+
+void testFixedModeAndLfoAccuracy() {
+    // TX81Z-003: factory FIX-mode CRS/FIXRG/FINE examples vs ROM B1:$9DD7.
+    struct FixExample {
+        uint8_t crs;
+        uint8_t rg;
+        uint8_t fine;
+        double expectedHz;
+        const char* label;
+    };
+    const FixExample examples[] = {
+        { 37, 3,  0, 2560.0, "A14 DynoWurlie OP4 FIX 2560 Hz" },
+        { 60, 1, 15, 3312.0, "A14 DynoWurlie OP3 FIX 3312 Hz" },
+        { 63, 2, 15, 8160.0, "D18 Alarm Call OP1 FIX 8160 Hz" },
+        { 17, 6,  0, 2048.0, "D18 Alarm Call OP2 FIX 2048 Hz" },
+        { 50, 0,  0,  256.0, "D28 Snare 1 OP4 FIX 256 Hz" },
+    };
+    for (const auto& ex : examples) {
+        const double calcHz = tx81z::tx81zFixedHz(ex.crs, ex.fine, ex.rg);
+        std::printf("  tx81zFixedHz(%u,%u,%u) = %.1f Hz (expect %.1f Hz)\n",
+                    ex.crs, ex.fine, ex.rg, calcHz, ex.expectedHz);
+        check(std::fabs(calcHz - ex.expectedHz) < 0.01, ex.label);
+
+        auto v = tx81z::makeInitVoice();
+        v.vced[52] = 7;          // ALG=7 (all carriers)
+        v.opEnableMask = 0x08;   // OP1 only
+        const size_t d = 3 * 13;
+        const size_t a = 3 * 5;
+        v.vced[d + 9] = 0;       // KVS=0
+        v.vced[d + 10] = 90;     // OUT=90
+        v.vced[d + 11] = ex.crs;
+        v.aced[a + 0] = 1;       // FIX=1
+        v.aced[a + 1] = ex.rg;
+        v.aced[a + 2] = ex.fine;
+        v.aced[a + 3] = 0;       // sine
+
+        tx81z::TX81ZStandaloneEngine eng;
+        eng.setAuthenticDac(false);
+        eng.loadVoice(v, "INT", 0);
+        eng.noteOn(69, 100);
+        constexpr double kSr = 96000.0;
+        constexpr int kFrames = 14400; // 150 ms
+        std::vector<float> l(kFrames, 0.0f), r(kFrames, 0.0f);
+        eng.processAudio(l.data(), r.data(), kFrames, kSr);
+        const double hz = estimateFreqHz(l.data(), l.size(), kSr);
+        const double cents = (hz > 1.0) ? (1200.0 * std::log2(hz / ex.expectedHz)) : 9999.0;
+        std::printf("  Standalone %s -> %.2f Hz (%.2f cents)\n", ex.label, hz, cents);
+        check(std::fabs(cents) < 2.0, ex.label);
+    }
+
+    // TX81Z-004: Standalone LFO modulation period at LFS = 10, 35, 50, 99.
+    struct LfoCase { uint8_t lfs; double expectedPeriodSec; double renderSec; const char* label; };
+    const LfoCase lfoCases[] = {
+        { 10, 1.8748, 4.5, "Standalone LFS=10 period ~1.87 s" },
+        { 35, 0.1512, 1.0, "Standalone LFS=35 period ~0.151 s" },
+        { 50, 0.0756, 0.5, "Standalone LFS=50 period ~0.0756 s" },
+        { 99, 0.0189, 0.2, "Standalone LFS=99 period ~0.0189 s" },
+    };
+    for (const auto& c : lfoCases) {
+        auto v = tx81z::makeInitVoice();
+        v.vced[52] = 7;          // ALG=7
+        v.opEnableMask = 0x08;   // OP1 only
+        v.vced[3 * 13 + 8] = 1;  // AME=1
+        v.vced[3 * 13 + 9] = 0;  // KVS=0
+        v.vced[3 * 13 + 10] = 99;
+        v.vced[54] = c.lfs;      // LFS
+        v.vced[57] = 99;         // AMD=99
+        v.vced[58] = 1;          // LFO sync on key-on
+        v.vced[59] = 1;          // square wave
+        v.vced[61] = 3;          // AMS=3
+
+        tx81z::TX81ZStandaloneEngine eng;
+        eng.setAuthenticDac(false);
+        eng.loadVoice(v, "INT", 0);
+        eng.noteOn(93, 127);     // A6 = 1760 Hz carrier
+        constexpr double kSr = 48000.0;
+        const int frames = static_cast<int>(kSr * c.renderSec);
+        std::vector<float> l(static_cast<size_t>(frames), 0.0f), r(static_cast<size_t>(frames), 0.0f);
+        eng.processAudio(l.data(), r.data(), frames, kSr);
+
+        // Measure rising transitions of 1.5 ms RMS envelope.
+        constexpr size_t kWin = 72; // 1.5 ms at 48 kHz
+        std::vector<double> env;
+        env.reserve(l.size() / kWin);
+        double maxEnv = 0.0;
+        for (size_t i = 0; i + kWin <= l.size(); i += kWin) {
+            double acc = 0.0;
+            for (size_t j = 0; j < kWin; ++j)
+                acc += static_cast<double>(l[i + j]) * static_cast<double>(l[i + j]);
+            const double rms = std::sqrt(acc / static_cast<double>(kWin));
+            env.push_back(rms);
+            maxEnv = std::max(maxEnv, rms);
+        }
+        const double thresh = maxEnv * 0.5;
+        std::vector<double> rises;
+        for (size_t w = 2; w < env.size(); ++w) {
+            if (env[w - 1] < thresh && env[w] >= thresh)
+                rises.push_back(static_cast<double>(w) * static_cast<double>(kWin) / kSr);
+        }
+        double period = 0.0;
+        if (rises.size() >= 2)
+            period = (rises.back() - rises.front()) / static_cast<double>(rises.size() - 1);
+        const double relErr = std::fabs(period - c.expectedPeriodSec) / c.expectedPeriodSec;
+        std::printf("  %s -> %.4f s (expect %.4f s, err=%.1f%%, edges=%zu)\n",
+                    c.label, period, c.expectedPeriodSec, relErr * 100.0, rises.size());
+        check(rises.size() >= 2 && relErr < 0.08, c.label);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -65,6 +194,7 @@ int main() {
         check(eng.currentVoice().algorithm() == 4 && eng.currentVoice().aced[3] == 2,
               "Standalone engine accepts 0x12/0x13 and ignores 0x11");
     }
+    testFixedModeAndLfoAccuracy();
 
     const std::string dumpDir = tx81z_test::findDumpDir();
     const std::string zp = dumpDir.empty() ? std::string{} : (dumpDir + "/yamaha_dx7_voice-rom-cartridges.zip");

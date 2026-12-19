@@ -2,10 +2,13 @@
 #include "../src/plugin/Dt81zSpec.h"
 #include "../src/plugin/PluginEditor.h"
 #include "../src/plugin/PluginProcessor.h"
+#include "DumpPath.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <memory>
 #include <set>
 
 namespace {
@@ -17,6 +20,50 @@ void check(bool cond, const char* msg) {
         return;
     std::fprintf(stderr, "FAIL: %s\n", msg);
     ++gFails;
+}
+
+float renderPeak(tx81z::OpenAMTX81ZProcessor& p, juce::MidiBuffer& midi) {
+    juce::AudioBuffer<float> buf(2, 512);
+    p.processBlock(buf, midi);
+    return buf.getMagnitude(0, 512);
+}
+
+// Peak of the last block after 3 s of silence, long after any INIT VOICE release.
+float releasedPeak(tx81z::OpenAMTX81ZProcessor& p) {
+    juce::MidiBuffer none;
+    float peak = 0.0f;
+    for (int i = 0; i < 282; ++i)
+        peak = renderPeak(p, none);
+    return peak;
+}
+
+// INIT VOICE sustains at full level, so a note that misses its note-off never decays.
+std::unique_ptr<tx81z::OpenAMTX81ZProcessor> holdNote60(const std::string& romZip) {
+    auto p = std::make_unique<tx81z::OpenAMTX81ZProcessor>();
+    p->prepareToPlay(48000.0, 512);
+    juce::String msg;
+    if (!romZip.empty())
+        check(p->loadRomFile(juce::File(romZip), msg), "v1.6 ROM loads for stuck-note checks");
+    p->initCurrentVoice();
+    juce::MidiBuffer on;
+    on.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+    renderPeak(*p, on);
+    return p;
+}
+
+void checkStuckNotes(const std::string& romZip) {
+    juce::MidiBuffer off;
+    off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+
+    auto busy = holdNote60(romZip);
+    {
+        const juce::SpinLock::ScopedLockType hold(busy->engineLockForTest());
+        juce::MidiBuffer lockedOff = off;
+        renderPeak(*busy, lockedOff);
+    }
+    const float busyPeak = releasedPeak(*busy);
+    std::printf("stuck notes (%s): note-off while engine busy -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", busyPeak);
+    check(busyPeak < 1.0e-4f, "Note-off sent while the engine lock is busy still releases the note");
 }
 
 } // namespace
@@ -153,6 +200,14 @@ int main() {
     // 10. computeFittedWidth fits smaller display userArea.
     const int fit = tx81z::OpenAMTX81ZEditor::computeFittedWidth(1440, 910, {0, 0, 1280, 720});
     check(fit >= 720 && fit < 1280, "computeFittedWidth fits 1280x720 display");
+
+    // 11. Stuck notes, without a ROM and with the v1.6 ROM when the dump is present.
+    checkStuckNotes({});
+    const auto romZip = std::filesystem::absolute(tx81z_test::findDumpDir() + "/yamaha_tx81z_v1.6.zip");
+    if (std::filesystem::exists(romZip))
+        checkStuckNotes(romZip.string());
+    if (!std::filesystem::exists(romZip))
+        std::printf("stuck notes: v1.6 ROM dump not found, ROM checks skipped\n");
 
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;

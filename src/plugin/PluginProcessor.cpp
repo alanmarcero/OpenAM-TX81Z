@@ -147,6 +147,7 @@ void OpenAMTX81ZProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     const size_t cap = static_cast<size_t>(std::max(1024, samplesPerBlock * 2));
     scratchL_.assign(cap, 0.0f);
     scratchR_.assign(cap, 0.0f);
+    deferredMidi_.ensureSize(4096);
     postFx_.prepare(sampleRate_);
     limiter_.prepare(sampleRate_);
 }
@@ -359,9 +360,17 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     const juce::SpinLock::ScopedTryLockType guard(engineLock_);
     if (!guard.isLocked()) {
+        // A message-thread call holds the engine: keep this block's MIDI so its note-offs still arrive.
+        for (const auto meta : midiMessages)
+            deferredMidi_.addEvent(meta.data, meta.numBytes, 0);
         buffer.clear();
         midiMessages.clear();
         return;
+    }
+    if (!deferredMidi_.isEmpty()) {
+        deferredMidi_.addEvents(midiMessages, 0, -1, 0);
+        midiMessages.swapWith(deferredMidi_);
+        deferredMidi_.clear();
     }
 
     const auto t0 = std::chrono::steady_clock::now();

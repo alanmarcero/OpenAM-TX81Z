@@ -143,6 +143,7 @@ public:
                              bool freezeScope);
 
     UiSnapshot readUiSnapshot() const;
+    juce::SpinLock& engineLockForTest() { return engineLock_; }
     suite::HardwareRomInfo buildHardwareRomInfo(std::function<void()> onBrowse);
     bool isRomLoaded() const { return romLoaded_.load(std::memory_order_relaxed); }
     int currentBankIndex() const { return currentBankIdx_; }
@@ -206,6 +207,7 @@ private:
     double sampleRate_ = 48000.0;
     std::vector<float> scratchL_;
     std::vector<float> scratchR_;
+    juce::MidiBuffer deferredMidi_;
 
     static constexpr int kCmdCap = 512;
     juce::AbstractFifo cmdFifo_{kCmdCap};

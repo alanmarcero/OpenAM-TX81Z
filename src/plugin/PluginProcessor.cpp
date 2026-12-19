@@ -172,6 +172,10 @@ bool OpenAMTX81ZProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
 }
 
 void OpenAMTX81ZProcessor::pushCmd(const UiCmd& cmd) {
+    // Keep room for note-offs and panic so a burst of wheel or knob moves cannot drop them.
+    const bool isRelease = cmd.type == CmdType::NoteOff || cmd.type == CmdType::Panic;
+    if (!isRelease && cmdFifo_.getFreeSpace() <= kReleaseReserve)
+        return;
     const auto scope = cmdFifo_.write(1);
     if (scope.blockSize1 > 0)
         cmdBuf_[static_cast<size_t>(scope.startIndex1)] = cmd;

@@ -79,6 +79,15 @@ void checkStuckNotes(const std::string& romZip) {
     const float bypassPeak = releasedPeak(*bypassed);
     std::printf("stuck notes (%s): note-off and pedal-up while bypassed -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", bypassPeak);
     check(bypassPeak < 1.0e-4f, "Note-off and pedal-up sent during host bypass release the note");
+
+    // Mod wheel drags fill the UI command queue before the on-screen key is released.
+    auto flooded = holdNote60(romZip);
+    for (int i = 0; i < 600; ++i)
+        flooded->sendUiModWheel(i % 128);
+    flooded->sendUiNote(60, false);
+    const float floodPeak = releasedPeak(*flooded);
+    std::printf("stuck notes (%s): UI note-off behind 600 wheel moves -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", floodPeak);
+    check(floodPeak < 1.0e-4f, "UI note-off queued behind a full burst of wheel moves releases the note");
 }
 
 } // namespace

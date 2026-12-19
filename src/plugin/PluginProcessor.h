@@ -212,6 +212,7 @@ private:
     bool bypassReleaseQueued_ = false;
 
     static constexpr int kCmdCap = 512;
+    static constexpr int kReleaseReserve = 128;
     juce::AbstractFifo cmdFifo_{kCmdCap};
     std::array<UiCmd, kCmdCap> cmdBuf_{};
 

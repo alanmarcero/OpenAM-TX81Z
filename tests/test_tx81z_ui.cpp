@@ -64,6 +64,21 @@ void checkStuckNotes(const std::string& romZip) {
     const float busyPeak = releasedPeak(*busy);
     std::printf("stuck notes (%s): note-off while engine busy -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", busyPeak);
     check(busyPeak < 1.0e-4f, "Note-off sent while the engine lock is busy still releases the note");
+
+    // The pedal goes down before the host bypass; the note-off and pedal-up arrive while bypassed.
+    auto bypassed = holdNote60(romZip);
+    juce::MidiBuffer pedalDown;
+    pedalDown.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+    renderPeak(*bypassed, pedalDown);
+    {
+        juce::AudioBuffer<float> buf(2, 512);
+        juce::MidiBuffer bypassedOff = off;
+        bypassedOff.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 1);
+        bypassed->processBlockBypassed(buf, bypassedOff);
+    }
+    const float bypassPeak = releasedPeak(*bypassed);
+    std::printf("stuck notes (%s): note-off and pedal-up while bypassed -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", bypassPeak);
+    check(bypassPeak < 1.0e-4f, "Note-off and pedal-up sent during host bypass release the note");
 }
 
 } // namespace

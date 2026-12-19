@@ -349,8 +349,22 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
         runOne(cmdBuf_[static_cast<size_t>(scope.startIndex2 + i)]);
 }
 
+void OpenAMTX81ZProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    buffer.clear();
+    if (bypassReleaseQueued_)
+        return;
+
+    // The host drops note-offs and pedal-ups while bypassed, so release everything on resume.
+    bypassReleaseQueued_ = true;
+    for (int ch = 1; ch <= 16; ++ch) {
+        deferredMidi_.addEvent(juce::MidiMessage::controllerEvent(ch, 64, 0), 0);
+        deferredMidi_.addEvent(juce::MidiMessage::allNotesOff(ch), 0);
+    }
+}
+
 void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
     juce::ScopedNoDenormals noDenormals;
+    bypassReleaseQueued_ = false;
     const int numSamples = buffer.getNumSamples();
     const int numCh = buffer.getNumChannels();
     if (numSamples <= 0 || numCh <= 0) {

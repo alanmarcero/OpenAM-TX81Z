@@ -329,6 +329,8 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
             pitchBendNow_.store(8192, std::memory_order_relaxed);
             modWheelNow_.store(0, std::memory_order_relaxed);
             if (useRom) {
+                // The firmware ignores CC 121 and keeps pedal-held notes through CC 123.
+                board_.sendMidiCc(ch, 64, 0);
                 board_.sendMidiCc(ch, 121, 0);
                 board_.sendMidiCc(ch, 123, 0);
                 board_.sendMidiCc(ch, 120, 0);

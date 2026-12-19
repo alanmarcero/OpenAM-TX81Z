@@ -88,6 +88,15 @@ void checkStuckNotes(const std::string& romZip) {
     const float floodPeak = releasedPeak(*flooded);
     std::printf("stuck notes (%s): UI note-off behind 600 wheel moves -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", floodPeak);
     check(floodPeak < 1.0e-4f, "UI note-off queued behind a full burst of wheel moves releases the note");
+
+    auto panicked = holdNote60(romZip);
+    juce::MidiBuffer panicPedalDown;
+    panicPedalDown.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+    renderPeak(*panicked, panicPedalDown);
+    panicked->uiPanic();
+    const float panicPeak = releasedPeak(*panicked);
+    std::printf("stuck notes (%s): PANIC with the pedal down -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", panicPeak);
+    check(panicPeak < 1.0e-4f, "PANIC releases a note held by the sustain pedal");
 }
 
 } // namespace

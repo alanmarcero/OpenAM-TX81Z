@@ -10,6 +10,7 @@ namespace {
 constexpr uint16_t kSramInternalVoices = 0x6001;
 constexpr uint16_t kSramVcedEdit = 0x6A67;
 constexpr uint16_t kSramAcedEdit = 0x6ABE;
+constexpr uint16_t kSramPcedEdit = 0x6DD7;
 constexpr uint16_t kSramPerfs = 0x6E45;
 constexpr uint16_t kSramSysBlock = 0x7565;
 constexpr uint16_t kSramPcTable = 0x7571;
@@ -121,6 +122,31 @@ void TX81ZBoard::initializeFactorySram() {
     const VoicePatch first = unpackRom78Voice(sram_.data() + (kSramInternalVoices - SRAM_BASE));
     std::memcpy(sram_.data() + (kSramVcedEdit - SRAM_BASE), first.vced.data(), 87);
     std::memcpy(sram_.data() + (kSramAcedEdit - SRAM_BASE), first.aced.data(), kAcedSize);
+
+    // Seed the live PCED edit buffer ($6DD7..$6E44) from PF01 so PLAY PERFORM works on fresh boot.
+    const PerformancePatch pf0 = unpackPmem76(sram_.data() + (kSramPerfs - SRAM_BASE));
+    uint8_t* pced = sram_.data() + (kSramPcedEdit - SRAM_BASE);
+    for (size_t i = 0; i < 8; ++i) {
+        const auto& in = pf0.inst[i];
+        uint8_t* d = pced + i * 12;
+        d[0] = in.maxNotes;
+        d[1] = in.voiceMsb;
+        d[2] = in.voiceLsb;
+        d[3] = in.rcvCh;
+        d[4] = in.limitLow;
+        d[5] = in.limitHigh;
+        d[6] = in.detune;
+        d[7] = in.noteShift;
+        d[8] = in.volume;
+        d[9] = in.outAssign;
+        d[10] = in.lfoSelect;
+        d[11] = in.microTune;
+    }
+    pced[96] = pf0.microTable;
+    pced[97] = pf0.assignMode;
+    pced[98] = pf0.effectSelect;
+    pced[99] = pf0.microKey;
+    std::memcpy(pced + 100, pf0.name.data(), 10);
 }
 
 void TX81ZBoard::powerOn(DiagBoot diag) {

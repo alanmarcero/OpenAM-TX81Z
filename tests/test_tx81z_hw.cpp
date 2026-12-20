@@ -6,9 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -28,14 +26,7 @@ std::vector<uint8_t> loadV16Rom() {
     const std::string zp = dumpDir.empty() ? std::string{} : (dumpDir + "/yamaha_tx81z_v1.6.zip");
     if (!std::filesystem::exists(zp))
         return {};
-    const std::string tmp = "/tmp/tx81z_v16_hw.bin";
-    const std::string cmd = "unzip -p \"" + zp + "\" \"TX81Z-v1.6.bin\" > \"" + tmp + "\" 2>/dev/null";
-    if (std::system(cmd.c_str()) != 0)
-        return {};
-    std::ifstream in(tmp, std::ios::binary);
-    std::vector<uint8_t> out((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::remove(tmp.c_str());
-    return out;
+    return tx81z_test::readZipMember(zp, "TX81Z-v1.6.bin");
 }
 
 double estimateFreqHz(const float* buf, size_t n, double sampleRate) {
@@ -425,6 +416,27 @@ int main() {
     std::printf("Diag Test1 LCD: [%s] / [%s]\n",
                 board2.lcd().lineString(0).c_str(),
                 board2.lcd().lineString(1).c_str());
+
+    // Fresh boot PLAY PERFORM must recall PF01 AcustcGuit from PCED edit buffer ($6DD7) and sound.
+    {
+        tx81z::TX81ZBoard pfBoard;
+        pfBoard.loadRom(rom.data(), rom.size());
+        pfBoard.initializeFactorySram();
+        pfBoard.powerOn();
+        pfBoard.finishBootGreeting();
+        pfBoard.pressSwitch(tx81z::PanelSwitch::PlayPerform, 60);
+        pfBoard.runMilliseconds(250.0);
+        const std::string pfL0 = pfBoard.lcd().lineString(0);
+        pfBoard.sendMidiNoteOn(0, 60, 115);
+        std::vector<float> pl(14400, 0.0f), pr(14400, 0.0f);
+        pfBoard.processAudio(pl.data(), pr.data(), 14400, 48000.0);
+        float pfPeak = 0.0f;
+        for (size_t s = 0; s < pl.size(); ++s)
+            pfPeak = std::max(pfPeak, std::max(std::fabs(pl[s]), std::fabs(pr[s])));
+        std::printf("Fresh PF01 LCD: [%s] peak=%.4f\n", pfL0.c_str(), pfPeak);
+        check(pfL0.find("AcustcGuit") != std::string::npos && pfPeak > 0.01f,
+              "Fresh boot PLAY PERFORM recalls PF01 AcustcGuit and produces audio");
+    }
 
     // Return to Play Single mode and render all 128 ROM voices: zero NaN/Inf, peak <= 1.0.
     board.pressSwitch(tx81z::PanelSwitch::PlayPerform, 40);

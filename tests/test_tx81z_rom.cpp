@@ -4,9 +4,7 @@
 #include "hw/Tx81zRom.h"
 
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -19,17 +17,6 @@ void check(bool cond, const char* msg) {
         return;
     std::fprintf(stderr, "FAIL: %s\n", msg);
     ++gFails;
-}
-
-std::vector<uint8_t> readRomFromZipOrFile(const std::string& zipPath, const std::string& member) {
-    const std::string tmp = "/tmp/tx81z_test_rom.bin";
-    const std::string cmd = "unzip -p \"" + zipPath + "\" \"" + member + "\" > \"" + tmp + "\" 2>/dev/null";
-    if (std::system(cmd.c_str()) != 0)
-        return {};
-    std::ifstream in(tmp, std::ios::binary);
-    std::vector<uint8_t> out((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::remove(tmp.c_str());
-    return out;
 }
 
 } // namespace
@@ -71,7 +58,7 @@ int main() {
     };
 
     for (const auto& c : cases) {
-        const auto data = readRomFromZipOrFile(dumpDir + "/" + c.zip, c.member);
+        const auto data = tx81z_test::readZipMember(dumpDir + "/" + c.zip, c.member);
         check(data.size() == tx81z::kRomSize, c.zip);
         if (data.size() != tx81z::kRomSize)
             continue;

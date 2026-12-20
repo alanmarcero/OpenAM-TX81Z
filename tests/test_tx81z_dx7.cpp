@@ -6,9 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -21,17 +19,6 @@ void check(bool cond, const char* msg) {
         return;
     std::fprintf(stderr, "FAIL: %s\n", msg);
     ++gFails;
-}
-
-std::vector<uint8_t> readZipMember(const std::string& zipPath, const std::string& member) {
-    const std::string tmp = "/tmp/tx81z_dx7_bank.bin";
-    const std::string cmd = "unzip -p \"" + zipPath + "\" \"" + member + "\" > \"" + tmp + "\" 2>/dev/null";
-    if (std::system(cmd.c_str()) != 0)
-        return {};
-    std::ifstream in(tmp, std::ios::binary);
-    std::vector<uint8_t> out((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::remove(tmp.c_str());
-    return out;
 }
 
 bool isVoiceLegal(const tx81z::VoicePatch& v) {
@@ -249,8 +236,10 @@ int main() {
     int audible = 0;
     bool anyBad = false;
     for (int b = 0; b < 4; ++b) {
-        const auto raw = readZipMember(zp, members[b]);
+        const auto raw = tx81z_test::readZipMember(zp, members[b]);
         check(raw.size() == tx81z::kDx7RawBankBytes, members[b]);
+        if (raw.size() != tx81z::kDx7RawBankBytes)
+            continue;
         bool anyHi = false;
         for (uint8_t x : raw) {
             if ((x & 0x80u) != 0) anyHi = true;

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 
 namespace tx81z {
 namespace {
@@ -656,27 +657,75 @@ void OpenAMTX81ZProcessor::loadBundledPresets() {
     for (size_t i = 0; i < std::min<size_t>(24, perfsParsed.perfs.size()); ++i)
         cachedPerfs_[i] = perfsParsed.perfs[i];
 
-    // Load any saved user .syx banks.
-    const auto udir = userBanksFolder();
-    if (udir.isDirectory()) {
-        for (const auto& f : udir.findChildFiles(juce::File::findFiles, false, "*.syx")) {
-            juce::MemoryBlock mb;
-            if (!f.loadFileAsData(mb))
-                continue;
-            const auto p = parseTx81zSysex(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
-            if (p.voices.empty())
-                continue;
-            VoiceBank vb;
-            vb.id = ("user_" + f.getFileNameWithoutExtension()).toStdString();
-            vb.name = ("User: " + f.getFileNameWithoutExtension()).toStdString();
-            vb.readOnly = false;
-            vb.voices = p.voices;
-            banks_.push_back(std::move(vb));
-        }
-    }
+    // User and external .syx / .zip banks are scanned in rebuildPatchManagerBanks().
 }
 
 void OpenAMTX81ZProcessor::rebuildPatchManagerBanks() {
+    const std::string prevBankId = (currentBankIdx_ >= 0 && currentBankIdx_ < static_cast<int>(banks_.size()))
+        ? banks_[static_cast<size_t>(currentBankIdx_)].id
+        : std::string();
+    banks_.erase(std::remove_if(banks_.begin(), banks_.end(), [](const VoiceBank& vb) {
+                     return vb.id.rfind("user_", 0) == 0 || vb.id.rfind("ext_", 0) == 0;
+                 }),
+                 banks_.end());
+
+    std::map<std::string, juce::File> bankPaths;
+    auto loadBankFile = [&](const juce::File& f, const juce::String& baseBankId, const juce::String& bankName, bool readOnly) {
+        juce::MemoryBlock mb;
+        if (!f.loadFileAsData(mb) || mb.getSize() == 0)
+            return;
+        const auto* raw = static_cast<const uint8_t*>(mb.getData());
+        const size_t len = mb.getSize();
+        auto parsed = parseTx81zSysex(raw, len);
+        std::vector<VoicePatch> voices = std::move(parsed.voices);
+        juce::String label = bankName;
+        if (voices.empty()) {
+            if (!parseAndConvertDx7Bank(raw, len, voices) || voices.empty())
+                return;
+            label += " (4-OP)";
+        }
+        juce::String uniqueId = baseBankId;
+        for (int suffix = 2; bankPaths.find(uniqueId.toStdString()) != bankPaths.end(); ++suffix)
+            uniqueId = baseBankId + "_" + juce::String(suffix);
+        VoiceBank vb;
+        vb.id = uniqueId.toStdString();
+        vb.name = label.toStdString();
+        vb.readOnly = readOnly;
+        vb.voices = std::move(voices);
+        bankPaths[vb.id] = f;
+        banks_.push_back(std::move(vb));
+    };
+
+    const auto udir = userBanksFolder();
+    if (udir.isDirectory()) {
+        for (const auto& f : suite::PatchBankManager::collectPatchFiles(
+                 udir, ".syx", patchManager_.zipCacheDirectory(), true)) {
+            const auto stem = f.getFileNameWithoutExtension();
+            loadBankFile(f, "user_" + stem, "User: " + stem, false);
+        }
+    }
+    for (const auto& src : patchManager_.externalSources()) {
+        if (!src.enabled) continue;
+        const juce::File target(src.path);
+        if (!target.exists()) continue;
+        const auto files = suite::PatchBankManager::collectPatchFiles(
+            target, ".syx", patchManager_.zipCacheDirectory(), true);
+        for (size_t i = 0; i < files.size(); ++i) {
+            const auto& f = files[i];
+            const auto id = "ext_" + src.id + "_" + juce::String(static_cast<int>(i));
+            loadBankFile(f, id, f.getFileNameWithoutExtension(), true);
+        }
+    }
+
+    if (!prevBankId.empty()) {
+        const auto it = std::find_if(banks_.begin(), banks_.end(),
+                                     [&](const VoiceBank& vb) { return vb.id == prevBankId; });
+        if (it != banks_.end())
+            currentBankIdx_ = static_cast<int>(it - banks_.begin());
+    }
+    if (!banks_.empty())
+        currentBankIdx_ = std::clamp(currentBankIdx_, 0, static_cast<int>(banks_.size()) - 1);
+
     std::vector<suite::BankRecord> recs;
     const bool useRom = romLoaded_.load(std::memory_order_relaxed);
     for (size_t bi = 0; bi < banks_.size(); ++bi) {
@@ -689,6 +738,8 @@ void OpenAMTX81ZProcessor::rebuildPatchManagerBanks() {
             : suite::BankKind::User;
         br.readOnly = vb.readOnly;
         br.originalIndex = static_cast<int>(bi);
+        if (const auto pit = bankPaths.find(vb.id); pit != bankPaths.end())
+            br.folderPath = pit->second;
         for (size_t si = 0; si < vb.voices.size(); ++si) {
             suite::PatchRecord pr;
             pr.bankId = br.id;
@@ -701,6 +752,8 @@ void OpenAMTX81ZProcessor::rebuildPatchManagerBanks() {
             pr.stdCategory = suite::mapNativeCategoryToStandard({}, pr.name);
             pr.contentHash = hashVoice(vb.voices[si]);
             pr.readOnly = vb.readOnly;
+            if (br.folderPath != juce::File())
+                pr.sourceFile = br.folderPath;
             br.patches.push_back(std::move(pr));
         }
         recs.push_back(std::move(br));

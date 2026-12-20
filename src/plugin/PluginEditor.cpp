@@ -533,11 +533,14 @@ void OpenAMTX81ZEditor::toggleBrowserOverlay(bool show) {
         cb.onInitPatch = [this]() { proc_.initCurrentVoice(); refreshFromProcessorNow(); };
         cb.onImportFiles = [this]() { browseImportSysex(); };
         cb.onExportSyx = [this]() { browseExportSysex(); };
+        cb.onRescan = [this]() { proc_.rebuildPatchManagerBanks(); };
         cb.onClose = [this]() { toggleBrowserOverlay(false); };
         browser_ = std::make_unique<suite::PatchBrowserComponent>(proc_.patchManager(), std::move(cb));
         browser_->setTheme(suite::ToolbarTheme::forTheme(suite::UiTheme::DarkGraphite, juce::Colour(0xffb73235)));
         stage_.addAndMakeVisible(*browser_);
     }
+    proc_.rebuildPatchManagerBanks();
+    browser_->reload();
     browser_->setVisible(true);
     browser_->toFront(true);
     layoutStage();

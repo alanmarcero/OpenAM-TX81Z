@@ -122,6 +122,7 @@ public:
     void enableSysexNow();
     bool selectBankPatch(const juce::String& bankId, int slotIndex);
     bool loadPatchRecord(const suite::PatchRecord& rec);
+    void rebuildPatchManagerBanks();
     void stepPatch(int delta);
     bool saveUserPatch(const juce::String& name, const juce::String& category);
     void pushUndoSnapshot(const juce::String& tag = {});
@@ -185,7 +186,6 @@ private:
     void recordHeldNote(uint8_t note, bool isOn) noexcept;
     void clearHeldNotes() noexcept;
     void loadBundledPresets();
-    void rebuildPatchManagerBanks();
     void syncApvtsFromVoice(const VoicePatch& v, const EffectSettings& e);
     bool loadRomBytes(const uint8_t* data, size_t len, const juce::String& label, juce::String& outMsg);
     void publishAudioSnapshot(float peakL, float peakR, float cpuPct, const float* scopeL, int numSamples);

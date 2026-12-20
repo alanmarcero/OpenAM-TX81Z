@@ -116,6 +116,40 @@ void testFixedModeAndLfoAccuracy() {
         check(std::fabs(cents) < 2.0, ex.label);
     }
 
+    // Regression: MUL=0 / FIXFREQ=0 FINE 8..15 must not alias onto FINE 0..7, and ratio step is 1/16.
+    check(std::fabs(tx81z::tx81zFrequencyRatio(0, 1) - 0.5625) < 1e-9, "tx81zFrequencyRatio(0, 1) == 0.5625");
+    check(std::fabs(tx81z::tx81zFrequencyRatio(0, 7) - 0.9375) < 1e-9, "tx81zFrequencyRatio(0, 7) == 0.9375");
+    check(std::fabs(tx81z::tx81zFrequencyRatio(0, 8) - 1.0000) < 1e-9, "tx81zFrequencyRatio(0, 8) == 1.0000");
+    check(std::fabs(tx81z::tx81zFixedHz(0, 8, 0) - 16.0) < 1e-9, "tx81zFixedHz(0, 8, 0) == 16 Hz");
+    check(std::fabs(tx81z::tx81zFixedHz(0, 15, 0) - 23.0) < 1e-9, "tx81zFixedHz(0, 15, 0) == 23 Hz");
+    {
+        auto testOp1Freq = [](uint8_t fix, uint8_t rg, uint8_t fine, double expectHz, const char* label) {
+            auto v = tx81z::makeInitVoice();
+            v.vced[52] = 7;
+            v.opEnableMask = 0x08;
+            const size_t d = 3 * 13, a = 3 * 5;
+            v.vced[d + 9] = 0;
+            v.vced[d + 10] = 90;
+            v.vced[d + 11] = 0; // CRS=0 -> MUL=0 (0.5x) or FXF=0 (8 Hz base)
+            v.aced[a + 0] = fix;
+            v.aced[a + 1] = rg;
+            v.aced[a + 2] = fine;
+            v.aced[a + 3] = 0;
+            tx81z::TX81ZStandaloneEngine eng;
+            eng.setAuthenticDac(false);
+            eng.loadVoice(v, "INT", 0);
+            eng.noteOn(69, 100);
+            std::vector<float> l(14400, 0.0f), r(14400, 0.0f);
+            eng.processAudio(l.data(), r.data(), 14400, 96000.0);
+            const double hz = estimateFreqHz(l.data(), l.size(), 96000.0);
+            const double cents = (hz > 1.0) ? (1200.0 * std::log2(hz / expectHz)) : 9999.0;
+            std::printf("  Standalone %s -> %.2f Hz (expect %.2f Hz, %.2f cents)\n", label, hz, expectHz, cents);
+            check(std::fabs(cents) < 3.0, label);
+        };
+        testOp1Freq(0, 0, 8, 440.0, "MUL=0 FINE=8 plays 1.0x (440 Hz), not 0.5x");
+        testOp1Freq(1, 4, 8, 256.0, "FIXFREQ=0 RG=4 FINE=8 plays 256 Hz, not 128 Hz");
+    }
+
     // TX81Z-004: Standalone LFO modulation period at LFS = 10, 35, 50, 99.
     struct LfoCase { uint8_t lfs; double expectedPeriodSec; double renderSec; const char* label; };
     const LfoCase lfoCases[] = {

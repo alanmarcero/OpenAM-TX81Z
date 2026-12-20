@@ -218,7 +218,7 @@ void TX81ZBoard::stepOneNativeSample() {
 void TX81ZBoard::drainMidiRx() {
     if (midiHead_ == midiTail_)
         return;
-    if (!turboMidi_ && cpu_.totalCycles() < nextMidiRxCycle_)
+    if (cpu_.totalCycles() < nextMidiRxCycle_)
         return;
     if (!cpu_.isSciRxReady())
         return;

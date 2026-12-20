@@ -362,6 +362,7 @@ void OpenAMTX81ZProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer
 
     // The host drops note-offs and pedal-ups while bypassed, so release everything on resume.
     bypassReleaseQueued_ = true;
+    deferredMidi_.clear();
     for (int ch = 1; ch <= 16; ++ch) {
         deferredMidi_.addEvent(juce::MidiMessage::controllerEvent(ch, 64, 0), 0);
         deferredMidi_.addEvent(juce::MidiMessage::allNotesOff(ch), 0);
@@ -409,6 +410,13 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 pitchBendNow_.store(8192, std::memory_order_relaxed);
                 modWheelNow_.store(0, std::memory_order_relaxed);
             }
+
+            // The firmware ignores CC 120 and 121: send the pedal-up both imply, and All Notes Off for 120.
+            const auto channel = static_cast<uint8_t>(msg.getChannel() - 1);
+            if (useRom && (msg.getControllerNumber() == 120 || msg.getControllerNumber() == 121))
+                board_.sendMidiCc(channel, 64, 0);
+            if (useRom && msg.getControllerNumber() == 120)
+                board_.sendMidiCc(channel, 123, 0);
         }
         if (msg.isPitchWheel())
             pitchBendNow_.store(msg.getPitchWheelValue(), std::memory_order_relaxed);

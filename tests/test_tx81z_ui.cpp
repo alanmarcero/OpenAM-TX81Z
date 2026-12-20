@@ -97,6 +97,25 @@ void checkStuckNotes(const std::string& romZip) {
     const float panicPeak = releasedPeak(*panicked);
     std::printf("stuck notes (%s): PANIC with the pedal down -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", panicPeak);
     check(panicPeak < 1.0e-4f, "PANIC releases a note held by the sustain pedal");
+
+    auto soundOff = holdNote60(romZip);
+    juce::MidiBuffer pedalThenSoundOff;
+    pedalThenSoundOff.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+    pedalThenSoundOff.addEvent(juce::MidiMessage::allSoundOff(1), 1);
+    renderPeak(*soundOff, pedalThenSoundOff);
+    const float soundOffPeak = releasedPeak(*soundOff);
+    std::printf("stuck notes (%s): CC 120 with the pedal down -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", soundOffPeak);
+    check(soundOffPeak < 1.0e-4f, "CC 120 silences a note held by the sustain pedal");
+
+    auto hostReset = holdNote60(romZip);
+    juce::MidiBuffer pedalThenReset;
+    pedalThenReset.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+    pedalThenReset.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 1);
+    pedalThenReset.addEvent(juce::MidiMessage::allNotesOff(1), 2);
+    renderPeak(*hostReset, pedalThenReset);
+    const float resetPeak = releasedPeak(*hostReset);
+    std::printf("stuck notes (%s): CC 121 + CC 123 with the pedal down -> %.6f\n", romZip.empty() ? "no ROM" : "v1.6 ROM", resetPeak);
+    check(resetPeak < 1.0e-4f, "CC 121 then CC 123 releases a note held by the sustain pedal");
 }
 
 } // namespace

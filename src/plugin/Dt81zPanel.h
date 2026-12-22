@@ -34,6 +34,8 @@ public:
     void syncFromVoice(const VoicePatch& v, const EffectSettings& e, int opSelMask);
     void setSelectedOpMask(int mask);
     int selectedOpMask() const noexcept { return opSelMask_; }
+    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
+    void endActiveGestures();
 
     // Programmatic hit/test seams for test_tx81z_ui.
     juce::Rectangle<float> controlBoundsLocal(size_t index) const;
@@ -77,6 +79,8 @@ private:
     int dragIdx_ = -1;
     float dragStartY_ = 0.0f;
     int dragStartVal_ = 0;
+    bool scrollWheelEnabled_ = true;
+    uint32_t lastCcRev_ = 0;
     std::vector<juce::String> activeGestureIds_;
 
     juce::Image chassisCache_;

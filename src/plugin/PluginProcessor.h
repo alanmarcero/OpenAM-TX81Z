@@ -9,6 +9,7 @@
 #include "../suite/ExtendedSettings.h"
 #include "../suite/ExtendedSettingsDialog.h"
 #include "../suite/LastSessionState.h"
+#include "../suite/LockFreeQueue.h"
 #include "../suite/MidiCcMapping.h"
 #include "../suite/ParameterUndo.h"
 #include "../suite/PatchBankManager.h"
@@ -134,6 +135,7 @@ public:
     void setLimiterMode(int mode);
     void setMasterLocked(bool locked);
     void setPostFxEnabled(bool on);
+    void pollPendingUiSync();
     void setDt81zExpanded(bool expanded) { dt81zExpanded_.store(expanded, std::memory_order_relaxed); }
     bool isDt81zExpanded() const { return dt81zExpanded_.load(std::memory_order_relaxed); }
     void setKeyboardVisible(bool visible) { keyboardVisible_.store(visible, std::memory_order_relaxed); }
@@ -192,15 +194,38 @@ private:
     juce::MemoryBlock capturePatchMemory() const;
     void applyPatchMemory(const juce::MemoryBlock& block);
 
+    struct DtCcBinding {
+        const MidiCcMapping::Entry* entry = nullptr;
+        uint8_t group = 0;
+        uint8_t param = 0;
+        bool isEffect = false;
+        bool isOpEnable = false;
+        uint8_t opBit = 0;
+        int lastVal = -1;
+    };
+
     juce::AudioProcessorValueTreeState apvts_;
     MidiCcMapping midiCc_;
     suite::ExtendedSettings extSettings_;
+    mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
     suite::MtsEspClient mtsClient_;
     suite::PatchBankManager patchManager_{"OpenAM-TX81Z"};
     suite::StateUndoManager undoMgr_;
     suite::AbCompareSlots abSlots_;
     suite::PostFxRack postFx_;
     suite::SafetyLimiter limiter_;
+
+    const MidiCcMapping::Entry* ccMasterVol_ = nullptr;
+    const MidiCcMapping::Entry* ccStereoWidth_ = nullptr;
+    const MidiCcMapping::Entry* ccYm3012Dac_ = nullptr;
+    const MidiCcMapping::Entry* ccLimiterMode_ = nullptr;
+    std::vector<DtCcBinding> dtCcBindings_;
+    uint8_t lastOpEnableMask_ = 0x0Fu;
+    std::array<int, 16> swHoldSamples_{};
+    std::array<bool, 16> swPendingUp_{};
+    std::atomic<int> pendingStandalonePc_{-1};
+    std::atomic<int> pendingStandaloneStep_{0};
+    uint64_t lastSyncedVoiceHash_ = 0;
 
     mutable juce::SpinLock engineLock_;
     TX81ZBoard board_;

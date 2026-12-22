@@ -80,7 +80,7 @@ OpenAMTX81ZEditor::OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor)
           [this](float db) { proc_.setMasterVolumeDb(db); },
           [this](int mode) { proc_.setLimiterMode(mode); },
           [this](bool locked) { proc_.setMasterLocked(locked); },
-          [this]() { toggleSettingsOverlay(true); },
+          [this]() { proc_.setPostFxEnabled(!proc_.extendedSettings().rt.postFx.enabled); refreshFromProcessorNow(); },
           [this](float scale) { applyZoomScale(scale); },
           [this]() { setKeyboardVisible(!kbVisible_); },
           [this]() { toggleSettingsOverlay(settings_ == nullptr || !settings_->isVisible()); },
@@ -122,7 +122,9 @@ OpenAMTX81ZEditor::OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor)
           }
       }) {
     setOpaque(true);
-    setWantsKeyboardFocus(true);
+    setWantsKeyboardFocus(proc_.extendedSettings().qwertyCaptureEnabled
+                          || proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
+    dt81z_.setScrollWheelEnabled(proc_.extendedSettings().scrollWheelEnabled);
     setLookAndFeel(&laf_);
     dt81zExpanded_ = proc_.isDt81zExpanded();
     kbVisible_ = proc_.isKeyboardVisible();
@@ -247,6 +249,8 @@ void OpenAMTX81ZEditor::updateWindowConstraints(bool keepScale) {
 void OpenAMTX81ZEditor::setDt81zExpanded(bool expanded) {
     if (dt81zExpanded_ == expanded)
         return;
+    if (!expanded)
+        dt81z_.endActiveGestures();
     dt81zExpanded_ = expanded;
     proc_.setDt81zExpanded(expanded);
     dt81z_.setVisible(expanded);
@@ -396,6 +400,7 @@ void OpenAMTX81ZEditor::timerCallback() {
 }
 
 void OpenAMTX81ZEditor::refreshFromProcessorNow() {
+    proc_.pollPendingUiSync();
     const auto snap = proc_.readUiSnapshot();
     toolbar_.setPatchDisplay(snap.patchDisplay, snap.patchDirty);
     toolbar_.setUndoState(proc_.undoManager().canUndo(), proc_.undoManager().canRedo());
@@ -495,6 +500,8 @@ void OpenAMTX81ZEditor::focusLost(FocusChangeType) {
 }
 
 bool OpenAMTX81ZEditor::keyPressed(const juce::KeyPress& key) {
+    const bool overlayOpen = (browser_ != nullptr && browser_->isVisible())
+                          || (settings_ != nullptr && settings_->isVisible());
     if (key == juce::KeyPress::escapeKey) {
         if (browser_ != nullptr && browser_->isVisible()) { toggleBrowserOverlay(false); return true; }
         if (settings_ != nullptr && settings_->isVisible()) { toggleSettingsOverlay(false); return true; }
@@ -502,7 +509,9 @@ bool OpenAMTX81ZEditor::keyPressed(const juce::KeyPress& key) {
         releaseAllPerformanceInputs();
         return true;
     }
-    if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'Z') {
+    if (overlayOpen)
+        return false;
+    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
         if (key.getModifiers().isShiftDown()) proc_.performRedo();
         if (!key.getModifiers().isShiftDown()) proc_.performUndo();
         refreshFromProcessorNow();
@@ -513,6 +522,8 @@ bool OpenAMTX81ZEditor::keyPressed(const juce::KeyPress& key) {
 }
 
 bool OpenAMTX81ZEditor::keyStateChanged(bool) {
+    if ((browser_ != nullptr && browser_->isVisible()) || (settings_ != nullptr && settings_->isVisible()))
+        return false;
     syncQwertyKeys([](int kc) { return juce::KeyPress::isKeyCurrentlyDown(kc); },
                    juce::ModifierKeys::getCurrentModifiersRealtime(), false);
     return false;
@@ -553,7 +564,12 @@ void OpenAMTX81ZEditor::toggleSettingsOverlay(bool show) {
     }
     if (browser_ != nullptr) browser_->setVisible(false);
     suite::ExtendedSettingsDialog::Callbacks cb;
-    cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) { proc_.applyExtendedSettings(s); };
+    cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) {
+        proc_.applyExtendedSettings(s);
+        setWantsKeyboardFocus(s.qwertyCaptureEnabled
+                              || proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
+        dt81z_.setScrollWheelEnabled(s.scrollWheelEnabled);
+    };
     cb.onClose = [this]() { toggleSettingsOverlay(false); };
     auto hw = proc_.buildHardwareRomInfo([this]() { browseRomFile(); });
     settings_ = std::make_unique<suite::ExtendedSettingsDialog>(

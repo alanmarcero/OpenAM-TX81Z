@@ -53,6 +53,8 @@ struct PerfInst {
     uint8_t outAssign = 3;   // 0=off, 1=I, 2=II, 3=I+II
     uint8_t lfoSelect = 1;   // 0=off, 1=inst1, 2=inst2, 3=vib
     uint8_t microTune = 0;
+
+    bool operator==(const PerfInst&) const = default;
 };
 
 struct PerformancePatch {
@@ -62,6 +64,8 @@ struct PerformancePatch {
     uint8_t effectSelect = 0;
     uint8_t microKey = 0;
     std::string name = "INIT PERF ";
+
+    bool operator==(const PerformancePatch&) const = default;
 };
 
 // Map user-facing operator number (1..4) to VCED/ACED/VMEM wire slot (0=OP4, 1=OP2, 2=OP3, 3=OP1).

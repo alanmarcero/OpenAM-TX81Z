@@ -267,6 +267,8 @@ void PerfDeck::paint(juce::Graphics& g) {
 }
 
 void PerfDeck::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isRightButtonDown() || e.mods.isMiddleButtonDown())
+        return;
     if (pitchRect_.expanded(8.0f).contains(e.position)) {
         dragMode_ = DragMode::Pitch;
         mouseDrag(e);

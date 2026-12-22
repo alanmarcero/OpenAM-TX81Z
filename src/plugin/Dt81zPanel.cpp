@@ -35,13 +35,27 @@ Dt81zPanel::Dt81zPanel(juce::AudioProcessorValueTreeState& apvts, MidiCcMapping&
 }
 
 Dt81zPanel::~Dt81zPanel() {
+    endActiveGestures();
     juce::PopupMenu::dismissAllActiveMenus();
+}
+
+void Dt81zPanel::endActiveGestures() {
+    for (const auto& id : activeGestureIds_) {
+        if (auto* p = apvts_.getParameter(id)) {
+            p->endChangeGesture();
+            if (cb_.onGestureHook) cb_.onGestureHook(*p, false);
+        }
+    }
+    activeGestureIds_.clear();
+    dragIdx_ = -1;
 }
 
 void Dt81zPanel::syncFromVoice(const VoicePatch& v, const EffectSettings& e, int opSelMask) {
     const int safeMask = (opSelMask & 0x0F) != 0 ? (opSelMask & 0x0F) : 0x01;
+    const uint32_t ccRev = midiCc_.revision();
     const bool changed = (v.vced != voice_.vced) || (v.aced != voice_.aced)
         || (v.opEnableMask != voice_.opEnableMask) || (safeMask != opSelMask_)
+        || (ccRev != lastCcRev_)
         || (e.delayTime != effects_.delayTime) || (e.delayPitch != effects_.delayPitch)
         || (e.delayFeedback != effects_.delayFeedback) || (e.delayLevel != effects_.delayLevel)
         || (e.panSelect != effects_.panSelect) || (e.panDirection != effects_.panDirection)
@@ -51,6 +65,7 @@ void Dt81zPanel::syncFromVoice(const VoicePatch& v, const EffectSettings& e, int
     voice_ = v;
     effects_ = e;
     opSelMask_ = safeMask;
+    lastCcRev_ = ccRev;
     repaint();
 }
 
@@ -88,7 +103,7 @@ int Dt81zPanel::readControlValue(const DtControlDef& def, int op1to4) const {
         return (hoveredIdx_ >= 0 && kDt81zControls[static_cast<size_t>(hoveredIdx_)].target == DtTarget::InitVoice && dragIdx_ == hoveredIdx_) ? 1 : 0;
     const std::string id = dtParamId(def, op1to4);
     if (const auto* raw = apvts_.getRawParameterValue(id))
-        return std::clamp(static_cast<int>(std::lround(raw->load())), static_cast<int>(def.minVal), static_cast<int>(def.maxVal));
+        return std::clamp(static_cast<int>(std::lround(midiCc_.valueFor(raw))), static_cast<int>(def.minVal), static_cast<int>(def.maxVal));
     return def.minVal;
 }
 
@@ -648,6 +663,9 @@ void Dt81zPanel::mouseDown(const juce::MouseEvent& e) {
         openContextMenuForControl(static_cast<size_t>(idx));
         return;
     }
+    if (e.mods.isRightButtonDown() || e.mods.isMiddleButtonDown())
+        return;
+    endActiveGestures();
     if (d.target == DtTarget::InitVoice) {
         dragIdx_ = idx;
         repaint();
@@ -704,20 +722,16 @@ void Dt81zPanel::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void Dt81zPanel::mouseUp(const juce::MouseEvent&) {
-    for (const auto& id : activeGestureIds_) {
-        if (auto* p = apvts_.getParameter(id)) {
-            p->endChangeGesture();
-            if (cb_.onGestureHook) cb_.onGestureHook(*p, false);
-        }
-    }
-    activeGestureIds_.clear();
-    if (dragIdx_ >= 0) {
-        dragIdx_ = -1;
+    const bool hadDrag = (dragIdx_ >= 0) || !activeGestureIds_.empty();
+    endActiveGestures();
+    if (hadDrag)
         repaint();
-    }
 }
 
 void Dt81zPanel::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() || e.mods.isMiddleButtonDown())
+        return;
+    endActiveGestures();
     const int idx = hitTestControl(e.position);
     if (idx < 0 || kDt81zControls[static_cast<size_t>(idx)].kind != DtControlKind::Pot)
         return;
@@ -730,6 +744,8 @@ void Dt81zPanel::mouseDoubleClick(const juce::MouseEvent& e) {
 }
 
 void Dt81zPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (!scrollWheelEnabled_ || dragIdx_ >= 0)
+        return;
     const int idx = hitTestControl(e.position);
     if (idx < 0 || kDt81zControls[static_cast<size_t>(idx)].kind != DtControlKind::Pot)
         return;

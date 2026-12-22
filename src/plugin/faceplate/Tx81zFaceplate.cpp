@@ -608,15 +608,17 @@ void Tx81zFaceplate::mouseExit(const juce::MouseEvent&) {
 void Tx81zFaceplate::mouseDown(const juce::MouseEvent& e) {
     const float lx = e.position.x * (static_cast<float>(kLogicalW) / static_cast<float>(std::max(1, getWidth())));
     const float ly = e.position.y * (static_cast<float>(kLogicalH) / static_cast<float>(std::max(1, getHeight())));
-    if (kPowerRect.contains(lx, ly)) {
-        if (cb_.onPowerToggle)
-            cb_.onPowerToggle();
-        return;
-    }
-    if (kTrayTab.expanded(4.0f, 4.0f).contains(lx, ly)) {
-        if (cb_.onTrayClicked)
-            cb_.onTrayClicked();
-        return;
+    if (!e.mods.isPopupMenu() && !e.mods.isRightButtonDown() && !e.mods.isMiddleButtonDown()) {
+        if (kPowerRect.contains(lx, ly)) {
+            if (cb_.onPowerToggle)
+                cb_.onPowerToggle();
+            return;
+        }
+        if (kTrayTab.expanded(4.0f, 4.0f).contains(lx, ly)) {
+            if (cb_.onTrayClicked)
+                cb_.onTrayClicked();
+            return;
+        }
     }
     const int idx = hitTestButton(e.position);
     if (idx < 0)
@@ -631,6 +633,8 @@ void Tx81zFaceplate::mouseDown(const juce::MouseEvent& e) {
         repaint();
         return;
     }
+    if (e.mods.isRightButtonDown() || e.mods.isMiddleButtonDown())
+        return;
     pressedIdx_ = idx;
     downMask_ |= bit;
     if (cb_.onSwitchChanged)

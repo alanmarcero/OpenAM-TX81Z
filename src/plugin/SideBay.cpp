@@ -38,10 +38,36 @@ void SideBay::updateState(const VoicePatch& voice, const EffectSettings& effects
                           const std::array<PerformancePatch, 24>& perfs, int selectedOpMask,
                           uint8_t voiceMask, const std::array<uint8_t, 8>& voiceLevels,
                           const std::array<float, 128>& scope) {
+    const int safeMask = (selectedOpMask & 0x0F) != 0 ? (selectedOpMask & 0x0F) : 0x01;
+    bool changed = (voice.vced != voice_.vced) || (voice.aced != voice_.aced)
+        || (voice.opEnableMask != voice_.opEnableMask)
+        || (safeMask != selMask_)
+        || (voiceMask != voiceMask_)
+        || (voiceLevels != voiceLevels_)
+        || (effects.delayTime != effects_.delayTime) || (effects.delayPitch != effects_.delayPitch)
+        || (effects.delayFeedback != effects_.delayFeedback) || (effects.delayLevel != effects_.delayLevel)
+        || (effects.panSelect != effects_.panSelect) || (effects.panDirection != effects_.panDirection)
+        || (effects.panRange != effects_.panRange);
+    if (!changed && tab_ == Tab::Perform) {
+        const auto& a = perfs_[static_cast<size_t>(std::clamp(perfIdx_, 0, 23))];
+        const auto& b = perfs[static_cast<size_t>(std::clamp(perfIdx_, 0, 23))];
+        if (a != b)
+            changed = true;
+    }
+    if (!changed && tab_ == Tab::Voice) {
+        for (size_t i = 0; i < scope.size(); i += 4) {
+            if (std::fabs(scope[i] - scope_[i]) > 0.002f) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (!changed)
+        return;
     voice_ = voice;
     effects_ = effects;
     perfs_ = perfs;
-    selMask_ = (selectedOpMask & 0x0F) != 0 ? (selectedOpMask & 0x0F) : 0x01;
+    selMask_ = safeMask;
     voiceMask_ = voiceMask;
     voiceLevels_ = voiceLevels;
     scope_ = scope;

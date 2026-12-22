@@ -78,6 +78,7 @@ if(OPENAM_TX81Z_BUILD_PLUGIN OR OPENAM_TX81Z_BUILD_SHOT)
         fonts/Archivo-BoldItalic.ttf
         fonts/JetBrainsMono-Medium.ttf
         fonts/Michroma-Regular.ttf
+        presets/Alan_M_TX81Z_Bank_A.syx
         presets/tx81z_factory_internal.syx
         presets/tx81z_factory_bank_a.syx
         presets/tx81z_factory_bank_b.syx

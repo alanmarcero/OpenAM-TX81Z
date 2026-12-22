@@ -159,7 +159,7 @@ OpenAMTX81ZProcessor::OpenAMTX81ZProcessor()
     loadBundledPresets();
     rebuildPatchManagerBanks();
     if (!banks_.empty() && !banks_[0].voices.empty()) {
-        standalone_.loadVoice(banks_[0].voices[0], "I", 0);
+        standalone_.loadVoice(banks_[0].voices[0], "U", 0);
         cachedVoice_ = banks_[0].voices[0];
         cachedLcd_ = standalone_.lcdSnapshot();
         syncApvtsFromVoice(cachedVoice_, cachedEffects_);
@@ -845,6 +845,7 @@ void OpenAMTX81ZProcessor::loadBundledPresets() {
     banks_.clear();
     struct Bundled { const char* id; const char* name; const char* data; int size; };
     const Bundled list[] = {
+        {"alan_m_a",    "Alan M Bank A",      BinaryData::Alan_M_TX81Z_Bank_A_syx,    BinaryData::Alan_M_TX81Z_Bank_A_syxSize},
         {"tx81z_int",   "TX81Z Internal (I)", BinaryData::tx81z_factory_internal_syx, BinaryData::tx81z_factory_internal_syxSize},
         {"tx81z_a",     "TX81Z Bank A",       BinaryData::tx81z_factory_bank_a_syx,   BinaryData::tx81z_factory_bank_a_syxSize},
         {"tx81z_b",     "TX81Z Bank B",       BinaryData::tx81z_factory_bank_b_syx,   BinaryData::tx81z_factory_bank_b_syxSize},
@@ -947,8 +948,9 @@ void OpenAMTX81ZProcessor::rebuildPatchManagerBanks() {
         suite::BankRecord br;
         br.id = vb.id;
         br.name = vb.name;
+        const bool isHwRomBank = useRom && bi >= 1 && bi <= 5;
         br.kind = vb.readOnly
-            ? ((useRom && bi < 5) ? suite::BankKind::HardwareRom : suite::BankKind::Factory)
+            ? (isHwRomBank ? suite::BankKind::HardwareRom : suite::BankKind::Factory)
             : suite::BankKind::User;
         br.readOnly = vb.readOnly;
         br.originalIndex = static_cast<int>(bi);
@@ -988,6 +990,12 @@ bool OpenAMTX81ZProcessor::loadRomBytes(const uint8_t* data, size_t len, const j
         board_.setTurboMidi(extSettings_.rt.turboMidi);
         board_.powerOn(DiagBoot::None);
         board_.finishBootGreeting();
+        if (currentBankIdx_ >= 0 && currentBankIdx_ < static_cast<int>(banks_.size())) {
+            const auto& vb = banks_[static_cast<size_t>(currentBankIdx_)];
+            const bool isHwBank = (currentBankIdx_ >= 1 && currentBankIdx_ <= 5 && currentSlotIdx_ < 32);
+            if (!isHwBank && currentSlotIdx_ >= 0 && currentSlotIdx_ < static_cast<int>(vb.voices.size()))
+                board_.loadVoiceIntoEditBuffer(vb.voices[static_cast<size_t>(currentSlotIdx_)]);
+        }
         romLoaded_.store(true, std::memory_order_relaxed);
     }
     {
@@ -1002,6 +1010,7 @@ bool OpenAMTX81ZProcessor::loadRomBytes(const uint8_t* data, size_t len, const j
         for (size_t i = 0; i < 24; ++i)
             cachedPerfs_[i] = unpackPmem76(board_.saveSram().data() + (0x6E45 - 0x6000) + i * kPmemPerfSize);
     }
+    syncApvtsFromVoice(cachedVoice_, cachedEffects_);
     rebuildPatchManagerBanks();
     outMsg = "Loaded " + juce::String(match.version);
     lastSession_.markDirty();
@@ -1181,15 +1190,16 @@ bool OpenAMTX81ZProcessor::selectBankPatch(const juce::String& bankId, int slotI
         {
             const juce::SpinLock::ScopedLockType guard(engineLock_);
             const bool useRom = romLoaded_.load(std::memory_order_relaxed);
-            if (useRom && bi < 5 && slotIndex < 32) {
-                board_.selectVoiceDirect(static_cast<int>(bi * 32) + slotIndex);
+            const bool isHwBank = (bi >= 1 && bi <= 5 && slotIndex < 32);
+            if (useRom && isHwBank) {
+                board_.selectVoiceDirect(static_cast<int>((bi - 1) * 32) + slotIndex);
             }
-            if (useRom && (bi >= 5 || slotIndex >= 32)) {
+            if (useRom && !isHwBank) {
                 board_.loadVoiceIntoEditBuffer(v);
             }
             if (!useRom) {
-                static constexpr const char* kPrefix[5] = {"I", "A", "B", "C", "D"};
-                const std::string tag = (bi < 5) ? kPrefix[bi] : "X";
+                static constexpr const char* kPrefix[6] = {"U", "I", "A", "B", "C", "D"};
+                const std::string tag = (bi < 6) ? kPrefix[bi] : "X";
                 standalone_.loadVoice(v, tag, slotIndex);
             }
         }
@@ -1428,8 +1438,8 @@ const juce::String OpenAMTX81ZProcessor::getProgramName(int index) {
 juce::String OpenAMTX81ZProcessor::currentPatchDisplayName() const {
     if (currentBankIdx_ >= 0 && currentBankIdx_ < static_cast<int>(banks_.size())) {
         const auto& vb = banks_[static_cast<size_t>(currentBankIdx_)];
-        static constexpr const char* kPref[5] = {"I", "A", "B", "C", "D"};
-        const juce::String pfx = (currentBankIdx_ < 5) ? juce::String(kPref[currentBankIdx_]) : juce::String("P");
+        static constexpr const char* kPref[6] = {"U", "I", "A", "B", "C", "D"};
+        const juce::String pfx = (currentBankIdx_ < 6) ? juce::String(kPref[currentBankIdx_]) : juce::String("P");
         const int num = currentSlotIdx_ + 1;
         const juce::String numStr = (num < 10) ? ("0" + juce::String(num)) : juce::String(num);
         if (currentSlotIdx_ >= 0 && currentSlotIdx_ < static_cast<int>(vb.voices.size()))

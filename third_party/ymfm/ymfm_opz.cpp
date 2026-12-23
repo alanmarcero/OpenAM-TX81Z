@@ -837,19 +837,27 @@ uint8_t ym2414::channel_level(uint32_t ch) const
 {
 	if (ch >= 8)
 		return 0;
-	uint16_t min_att = 0x3ff;
+	static constexpr uint8_t kCarrierMask[8] = { 0x08u, 0x08u, 0x08u, 0x08u, 0x0Au, 0x0Eu, 0x0Eu, 0x0Fu };
+	const uint8_t carriers = kCarrierMask[m_fm.regs().ch_algorithm(ch) & 7u];
+	uint32_t min_att = 0x3ffu;
 	for (uint32_t slot = 0; slot < 4; ++slot)
 	{
-		const auto *op = m_fm.debug_operator(ch + slot * 8);
+		if (((carriers >> slot) & 1u) == 0u)
+			continue;
+		const uint32_t opoffs = ch + slot * 8;
+		const auto *op = m_fm.debug_operator(opoffs);
 		if (op == nullptr)
 			continue;
-		const uint16_t att = op->debug_eg_attenuation();
+		const uint32_t tl = m_fm.regs().op_total_level(opoffs);
+		if (tl >= 0x7fu)
+			continue;
+		const uint32_t att = uint32_t(op->debug_eg_attenuation()) + (tl << 3);
 		if (att < min_att)
 			min_att = att;
 	}
-	if (min_att >= 0x340)
+	if (min_att >= 0x3feu)
 		return 0;
-	return static_cast<uint8_t>(std::min<uint32_t>(255, ((0x340u - min_att) * 255u) / 0x340u));
+	return static_cast<uint8_t>(std::max<uint32_t>(1u, std::min<uint32_t>(255u, ((0x3feu - min_att) * 255u) / 0x3feu)));
 }
 
 void ym2414::generate(output_data *output, uint32_t numsamples)

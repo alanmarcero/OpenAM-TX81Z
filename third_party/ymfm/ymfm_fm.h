@@ -177,7 +177,7 @@ class fm_operator
 	static constexpr uint32_t EG_MAX = RegisterType::EG_LOW_PRECISION ? (0x7f << 2) : 0x3ff;
 
 	// "quiet" value, used to optimize when we can skip doing work
-	static constexpr uint32_t EG_QUIET = RegisterType::EG_LOW_PRECISION ? EG_MAX - 1 : 0x380;
+	static constexpr uint32_t EG_QUIET = RegisterType::EG_LOW_PRECISION ? EG_MAX - 1 : 0x3fe;
 
 	// attack rate at which attenuation immediately goes to 0
 	static constexpr uint32_t EG_ATTACK_FULL = RegisterType::EG_LOW_PRECISION ? 60 : 62;
@@ -428,6 +428,7 @@ public:
 
 	// return a reference to our registers
 	RegisterType &regs() { return m_regs; }
+	RegisterType const &regs() const { return m_regs; }
 
 	// invalidate any caches
 	void invalidate_caches() { m_modified_channels = RegisterType::ALL_CHANNELS; }

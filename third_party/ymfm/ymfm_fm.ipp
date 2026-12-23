@@ -433,8 +433,8 @@ bool fm_operator<RegisterType>::prepare()
 	clock_keystate(uint32_t(m_keyon_live != 0));
 	m_keyon_live &= ~(1 << KEYON_CSM);
 
-	// we're active until we're quiet after the release
-	return (m_env_state != (RegisterType::EG_HAS_REVERB ? EG_REVERB : EG_RELEASE) || m_env_attenuation < EG_QUIET);
+	// we're active until we're quiet after the release (never stop early when eg_shift compresses attenuation)
+	return (m_env_state != (RegisterType::EG_HAS_REVERB ? EG_REVERB : EG_RELEASE) || m_cache.eg_shift != 0 || m_env_attenuation < EG_QUIET);
 }
 
 

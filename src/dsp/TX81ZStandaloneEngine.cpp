@@ -226,10 +226,15 @@ int TX81ZStandaloneEngine::allocateVoice(uint8_t note) {
             return i;
     }
     int best = -1;
+    uint8_t bestLevel = UINT8_MAX;
     uint64_t bestAge = UINT64_MAX;
     for (int i = 0; i < kNumVoices; ++i) {
         const auto& v = voices_[static_cast<size_t>(i)];
-        if (!v.active && !v.sustained && v.age < bestAge) {
+        if (v.active || v.sustained)
+            continue;
+        const uint8_t level = synth_.channelLevel(static_cast<uint32_t>(i));
+        if (level < bestLevel || (level == bestLevel && v.age < bestAge)) {
+            bestLevel = level;
             bestAge = v.age;
             best = i;
         }

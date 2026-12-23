@@ -4,9 +4,11 @@
 #include "hw/HD63B03XP.h"
 #include "hw/TX81ZBoard.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -207,6 +209,72 @@ void testOpzFixedFreqAndEgShift() {
     // Full-scale single carrier peak is 0.25; sustain 0x3E0 shifted by EGS=3 (0x7C = -11.6 dB) -> ~0.065.
     check(op4Tail > 0.05f && op4Tail < 0.08f, "YM2414 EGS=3 active (~-11.6 dB) on OP4 (slot 0)");
     check(op1Tail < 0.001f, "YM2414 EGS=3 masked off on OP1 (slot 24)");
+
+    // Smooth release tail & post-release voice allocation in TX81ZStandaloneEngine + YM2414 EGS release clocking.
+    tx81z::TX81ZStandaloneEngine eng;
+    eng.setAuthenticDac(false);
+    tx81z::VoicePatch patch = eng.currentVoice();
+    patch.opEnableMask = 0x0Fu;
+    patch.vced[52] = 7; // ALG 8 (all 4 carriers)
+    patch.vced[0 + 10] = 99;
+    patch.vced[0 + 0] = 31;
+    patch.vced[0 + 1] = 0;
+    patch.vced[0 + 2] = 0;
+    patch.vced[0 + 3] = 8; // Smooth release RR=8 on OP4
+    patch.vced[13 + 10] = 0;
+    patch.vced[26 + 10] = 0;
+    patch.vced[39 + 10] = 0;
+    eng.loadVoice(patch);
+
+    constexpr int kWin = 480; // 10 ms @ 48 kHz
+    std::vector<float> winL(kWin), winR(kWin);
+    eng.noteOn(60, 110);
+    std::vector<float> holdL(kWin * 10), holdR(kWin * 10);
+    eng.processAudio(holdL.data(), holdR.data(), kWin * 10, 48000.0);
+    eng.noteOff(60);
+
+    std::vector<double> windowsDb(85);
+    std::generate(windowsDb.begin(), windowsDb.end(), [&] {
+        eng.processAudio(winL.data(), winR.data(), kWin, 48000.0);
+        const double sumSq = std::inner_product(winL.begin(), winL.end(), winL.begin(), 0.0)
+                           + std::inner_product(winR.begin(), winR.end(), winR.begin(), 0.0);
+        const double rms = std::sqrt(sumSq / static_cast<double>(2 * kWin));
+        return 20.0 * std::log10(std::max(rms, 1.0e-9));
+    });
+    const auto cliffIt = std::adjacent_find(windowsDb.begin(), windowsDb.end(), [](double prev, double next) {
+        return prev > -78.0 && (prev - next) > 12.0;
+    });
+    const auto spikeIt = std::adjacent_find(windowsDb.begin(), windowsDb.end(), [](double prev, double next) {
+        return next > -85.0 && (next - prev) > 2.5;
+    });
+    const auto tailCount = std::count_if(windowsDb.begin(), windowsDb.end(), [](double db) {
+        return db < -60.0 && db > -85.0;
+    });
+    check(windowsDb.front() > -30.0 && windowsDb.back() < -85.0,
+          "TX81Z release decays from audible sustain to silence");
+    check(cliffIt == windowsDb.end() && spikeIt == windowsDb.end() && tailCount >= 4,
+          "TX81Z release tail fades smoothly through <-60 dB with zero abrupt cliff");
+
+    // Verify allocateVoice prefers truly finished channels over a ringing release tail.
+    const std::array<uint8_t, 8> setupNotes{{ 48, 50, 52, 53, 55, 57, 59, 60 }};
+    std::for_each(setupNotes.begin(), setupNotes.end(), [&](uint8_t n) {
+        eng.noteOn(n, 100);
+        eng.processAudio(winL.data(), winR.data(), kWin, 48000.0);
+        eng.noteOff(n);
+    });
+    std::vector<float> drainL(kWin * 80), drainR(kWin * 80);
+    eng.processAudio(drainL.data(), drainR.data(), kWin * 80, 48000.0);
+
+    eng.noteOn(64, 115);
+    eng.processAudio(holdL.data(), holdR.data(), kWin * 5, 48000.0);
+    eng.noteOff(64);
+    eng.processAudio(winL.data(), winR.data(), kWin, 48000.0);
+    const uint8_t preMask = eng.activeChannelMask();
+    eng.noteOn(72, 100); // Must allocate one of the 7 silent channels, keeping the releasing channel alive
+    eng.processAudio(winL.data(), winR.data(), kWin, 48000.0);
+    const uint8_t postMask = eng.activeChannelMask();
+    check(preMask != 0u && (postMask & preMask) == preMask && postMask != preMask,
+          "TX81ZStandaloneEngine allocateVoice preserves ringing release tail when silent channels exist");
 }
 
 } // namespace

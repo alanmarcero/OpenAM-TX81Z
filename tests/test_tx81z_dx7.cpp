@@ -253,7 +253,7 @@ int main() {
         // Wrap in 4,104 B DX7 VMEM .syx and verify runtime .syx import matches.
         std::vector<uint8_t> dxSyx{0xF0, 0x43, 0x00, 0x09, 0x20, 0x00};
         dxSyx.insert(dxSyx.end(), raw.begin(), raw.end());
-        dxSyx.push_back(tx81z::yamahaChecksum(raw.data(), raw.size()));
+        dxSyx.push_back(tx81z::sysexChecksum(raw.data(), raw.size()));
         dxSyx.push_back(0xF7);
         std::vector<tx81z::VoicePatch> fromSyx;
         check(tx81z::parseAndConvertDx7Bank(dxSyx.data(), dxSyx.size(), fromSyx), "DX7 .syx import");

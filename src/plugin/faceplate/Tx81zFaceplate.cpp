@@ -14,19 +14,8 @@ const juce::Rectangle<float> kBrandBox{220.0f, 27.0f, 148.0f, 80.0f};
 const juce::Rectangle<float> kLcdGlass{384.0f, 38.0f, 218.0f, 56.0f};
 const juce::Rectangle<float> kTrayTab{356.0f, 129.0f, 76.0f, 7.0f};
 
-const char* kBrandTop =
-#if defined(OPENAM_TX81Z_TRADEMARK_FREE) && OPENAM_TX81Z_TRADEMARK_FREE
-    "OPENAM";
-#else
-    "YAMAHA";
-#endif
-
-const char* kBrandModel =
-#if defined(OPENAM_TX81Z_TRADEMARK_FREE) && OPENAM_TX81Z_TRADEMARK_FREE
-    "AM81Z";
-#else
-    "TX81Z";
-#endif
+constexpr const char* kBrandTop = "OPENAM";
+constexpr const char* kBrandModel = "TX81Z";
 
 } // namespace
 
@@ -185,7 +174,7 @@ void Tx81zFaceplate::ensureChassisCache(float scale) {
         g.fillPath(gloss);
         g.restoreState();
 
-        // Brand badge (YAMAHA / FM TONE GENERATOR / vermilion striped TX81Z).
+        // Brand badge (OPENAM / FM TONE GENERATOR / vermilion striped TX81Z).
         drawBrandWordmark(g, kBrandBox);
 
         // Pull-out OPERATION GUIDE tray tab at bottom edge.

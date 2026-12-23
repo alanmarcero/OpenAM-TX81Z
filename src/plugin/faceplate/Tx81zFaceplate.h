@@ -13,7 +13,7 @@
 
 namespace tx81z {
 
-// Factory-fresh 1987 Yamaha TX81Z 1U faceplate (1440 x 136 logical px = 3 px/mm).
+// Factory-fresh 1987 TX81Z 1U faceplate (1440 x 136 logical px = 3 px/mm).
 class Tx81zFaceplate final : public juce::Component {
 public:
     static constexpr int kLogicalW = 1440;

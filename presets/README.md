@@ -1,14 +1,14 @@
 # OpenAM-TX81Z Bundled Preset Banks
 
-These `.syx` banks allow instant zero-ROM cold-boot playback through the built-in `TX81ZStandaloneEngine` (driving the same `YM2414` OPZ synthesis core) before a user supplies their own 64 KB Yamaha TX81Z firmware EPROM. When a genuine TX81Z ROM is loaded, the plugin runs the authentic `HD63B03XP` firmware and serves all factory ROM voices (`A01–D32`) and performances (`PF01–PF24`) directly from ROM.
+These `.syx` banks allow instant zero-ROM cold-boot playback through the built-in `TX81ZStandaloneEngine` (driving the same `YM2414` OPZ synthesis core) before a user supplies their own 64 KB TX81Z firmware EPROM. When a genuine TX81Z ROM is loaded, the plugin runs the authentic `HD63B03XP` firmware and serves all factory ROM voices (`A01–D32`) and performances (`PF01–PF24`) directly from ROM.
 
 ## Licensing Notice (Excluded from MPL-2.0)
 
-The **MPL-2.0** source license in the repository root applies **only** to OpenAM-TX81Z's original source code. The third-party patch data contained in these `.syx` files (including original Yamaha TX81Z factory voice/performance patches and 4-operator conversions derived from the original 1983 Yamaha DX7 ROM cartridges) is **excluded from the MPL-2.0 license grant** and remains the property of Yamaha Corporation. These files are provided solely for preservation, interoperability, and compatibility with real Yamaha TX81Z hardware. No proprietary firmware EPROM binary is included in this repository.
+The **MPL-2.0** source license in the repository root applies **only** to OpenAM-TX81Z's original source code. The third-party patch data contained in these `.syx` files (including original TX81Z factory voice/performance patches and 4-operator conversions derived from the original 1983 DX7 ROM cartridges) is **excluded from the MPL-2.0 license grant**. These files are provided solely for preservation, interoperability, and compatibility with real TX81Z hardware. No proprietary firmware EPROM binary is included in this repository.
 
 ## File Inventory
 
-### Yamaha TX81Z Factory Banks (extracted from `TX81Z-v1.6.bin`)
+### TX81Z Factory Banks (extracted from `TX81Z-v1.6.bin`)
 | File | Format | Bytes | SHA-256 |
 | --- | --- | ---: | --- |
 | `tx81z_factory_internal.syx` | 32-voice VMEM (`I01–I32`) | 4,104 | `ae3839481ae3996cd8f73cd075e42cbb372fd3facadfc580ed4c4a292d491d8f` |
@@ -18,7 +18,7 @@ The **MPL-2.0** source license in the repository root applies **only** to OpenAM
 | `tx81z_factory_bank_d.syx` | 32-voice VMEM (`D01–D32`) | 4,104 | `f6f1ef230e474d3a42e43a47b3f98a7dc40d18b86173cfa34387b6a2d6c78167` |
 | `tx81z_factory_perfs.syx` | 24-perf PMEM (`PF01–PF24`, padded to 32 slots per ROM `B1:$E2B8`) | 2,450 | `7a93cb8ecaf659bf45c5e8a1dad162fc4c9427601a42c4a6d9bcee1fde345f33` |
 
-### Original 1983 Yamaha DX7 ROM Cartridges — Clean-Room 4-Op Conversions
+### Original 1983 DX7 ROM Cartridges — Clean-Room 4-Op Conversions
 Converted offline using OpenAM-TX81Z's clean-room `Dx7ToTx81z` converter from the pre-split 4,096 B DX7 ROM1/ROM2 dumps (no GPL code). Because the DX7 is 6-operator sine-only with a Pitch EG and the TX81Z is 4-operator with 8 waveforms and no Pitch EG, these banks are native 4-op `YM2414` adaptations labeled `DX7 ROM* (4-OP)`.
 
 | File | Source CRC32 | Bytes | SHA-256 |

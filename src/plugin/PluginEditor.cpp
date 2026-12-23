@@ -582,7 +582,7 @@ void OpenAMTX81ZEditor::toggleSettingsOverlay(bool show) {
 }
 
 void OpenAMTX81ZEditor::browseRomFile() {
-    fileChooser_ = std::make_unique<juce::FileChooser>("Select Yamaha TX81Z 64 KB ROM (.bin / .rom / .zip)",
+    fileChooser_ = std::make_unique<juce::FileChooser>("Select TX81Z 64 KB ROM (.bin / .rom / .zip)",
                                                        juce::File{}, "*.bin;*.rom;*.zip");
     juce::Component::SafePointer<OpenAMTX81ZEditor> safe(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,

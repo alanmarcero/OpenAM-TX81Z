@@ -980,7 +980,7 @@ void OpenAMTX81ZProcessor::rebuildPatchManagerBanks() {
 bool OpenAMTX81ZProcessor::loadRomBytes(const uint8_t* data, size_t len, const juce::String& label, juce::String& outMsg) {
     const RomMatch match = identifyTx81zRom(data, len);
     if (!match.valid) {
-        outMsg = "Not a valid 64 KB Yamaha TX81Z firmware ROM.";
+        outMsg = "Not a valid 64 KB TX81Z firmware ROM.";
         return false;
     }
     {

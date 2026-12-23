@@ -237,7 +237,7 @@ VoicePatch makeInitVoice() {
     return unpackRom78Voice(kInitRom78);
 }
 
-uint8_t yamahaChecksum(const uint8_t* data, size_t len) {
+uint8_t sysexChecksum(const uint8_t* data, size_t len) {
     uint32_t sum = 0;
     for (size_t i = 0; i < len; ++i)
         sum += data[i];
@@ -390,7 +390,7 @@ std::vector<uint8_t> encodeVcedSysex(const VoicePatch& v, uint8_t ch0to15) {
     clampVoicePatch(clean);
     std::vector<uint8_t> out{0xF0, 0x43, static_cast<uint8_t>(ch0to15 & 0x0F), 0x03, 0x00, 0x5D};
     out.insert(out.end(), clean.vced.begin(), clean.vced.end());
-    out.push_back(yamahaChecksum(clean.vced.data(), clean.vced.size()));
+    out.push_back(sysexChecksum(clean.vced.data(), clean.vced.size()));
     out.push_back(0xF7);
     return out;
 }
@@ -402,7 +402,7 @@ std::vector<uint8_t> encodeAcedSysex(const VoicePatch& v, uint8_t ch0to15) {
     payload.insert(payload.end(), clean.aced.begin(), clean.aced.end());
     std::vector<uint8_t> out{0xF0, 0x43, static_cast<uint8_t>(ch0to15 & 0x0F), 0x7E, 0x00, 0x21};
     out.insert(out.end(), payload.begin(), payload.end());
-    out.push_back(yamahaChecksum(payload.data(), payload.size()));
+    out.push_back(sysexChecksum(payload.data(), payload.size()));
     out.push_back(0xF7);
     return out;
 }
@@ -416,7 +416,7 @@ std::vector<uint8_t> encodeVmemBankSysex(const std::vector<VoicePatch>& voices32
     }
     std::vector<uint8_t> out{0xF0, 0x43, static_cast<uint8_t>(ch0to15 & 0x0F), 0x04, 0x20, 0x00};
     out.insert(out.end(), body.begin(), body.end());
-    out.push_back(yamahaChecksum(body.data(), body.size()));
+    out.push_back(sysexChecksum(body.data(), body.size()));
     out.push_back(0xF7);
     return out;
 }
@@ -432,7 +432,7 @@ std::vector<uint8_t> encodePmemBankSysex(const std::vector<PerformancePatch>& pe
     }
     std::vector<uint8_t> out{0xF0, 0x43, static_cast<uint8_t>(ch0to15 & 0x0F), 0x7E, 0x13, 0x0A};
     out.insert(out.end(), payload.begin(), payload.end());
-    out.push_back(yamahaChecksum(payload.data(), payload.size()));
+    out.push_back(sysexChecksum(payload.data(), payload.size()));
     out.push_back(0xF7);
     return out;
 }

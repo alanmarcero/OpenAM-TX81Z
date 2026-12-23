@@ -19,7 +19,7 @@ Only groups **`0x10`**, **`0x12`**, and **`0x13`** are accepted (group `0x11` is
 | `PMEM` | `F0 43 0n 7E 13 0A "LM  8976PM"` | 32 × 76 B = 2,432 B | 2,450 B |
 | `EFEDS` | `F0 43 0n 7E 00 41 "LM  8976S2"` | 55 B | 73 B |
 
-Checksum is Yamaha standard 7-bit two's complement: `(-sum(payload)) & 0x7F`.
+Checksum is standard 7-bit two's complement: `(-sum(payload)) & 0x7F`.
 
 ## Runtime DX7 Import
 OpenAM-TX81Z also accepts 4,104 B DX7 32-voice `VMEM` `.syx` banks (`F0 43 0n 09 20 00 ... F7`), raw 4,096 B DX7 ROM cartridge dumps, and 163 B DX7 `VCED` `.syx` messages, converting them cleanly into native 4-op TX81Z `VCED`/`ACED` patches via `Dx7ToTx81z`.

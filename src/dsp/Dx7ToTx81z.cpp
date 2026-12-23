@@ -147,7 +147,7 @@ constexpr AlgProjection kProjB[32] = {
     {7, {0,1,2,4}}, {6, {0,1,2,5}}, {7, {0,1,2,3}}, {7, {0,2,4,5}}, // 29..32
 };
 
-// DX7 carrier bitmasks (bit 0=OP1 .. bit 5=OP6) per Yamaha DX7 Owner's Manual.
+// DX7 carrier bitmasks (bit 0=OP1 .. bit 5=OP6) per DX7 Owner's Manual.
 constexpr uint8_t kDx7CarrierMask[32] = {
     0x05,0x05,0x09,0x09, 0x15,0x15,0x05,0x05,
     0x05,0x09,0x09,0x05, 0x05,0x05,0x05,0x01,

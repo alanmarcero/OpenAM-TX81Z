@@ -17,7 +17,7 @@ endif()
 option(OPENAM_TX81Z_BUILD_PLUGIN "Build JUCE plugin targets" ON)
 option(OPENAM_TX81Z_BUILD_TESTS "Build CTest unit tests" ON)
 option(OPENAM_TX81Z_BUILD_SHOT "Build headless screenshot tool" OFF)
-option(OPENAM_TX81Z_TRADEMARK_FREE "Swap third-party hardware branding" OFF)
+option(OPENAM_TX81Z_TRADEMARK_FREE "Use OpenAM faceplate branding" ON)
 set(OPENAM_TX81Z_JUCE_DIR "" CACHE PATH "Optional local JUCE source directory")
 set(OPENAM_TX81Z_EMBED_ROM_PATH "" CACHE FILEPATH "Optional local 64 KB TX81Z ROM to embed privately")
 

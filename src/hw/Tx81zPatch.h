@@ -80,7 +80,7 @@ constexpr int opNumToWireSlot(int op1to4) {
 }
 
 VoicePatch makeInitVoice();
-uint8_t yamahaChecksum(const uint8_t* data, size_t len);
+uint8_t sysexChecksum(const uint8_t* data, size_t len);
 VoicePatch unpackRom78Voice(const uint8_t* rom78);
 void packRom78Voice(const VoicePatch& v, uint8_t* out78);
 VoicePatch unpackVmem128Voice(const uint8_t* vmem128);

@@ -108,7 +108,7 @@ int PerfDeck::velocityForY(float y, bool black) const {
 }
 
 void PerfDeck::drawWheel(juce::Graphics& g, juce::Rectangle<float> r, float norm01, const char* label, bool isPitch) const {
-    // Deep recessed slot bezel matching Yamaha DX11 wheel well.
+    // Deep recessed slot bezel matching DX11 wheel well.
     g.setColour(juce::Colour(0xff050607));
     g.fillRoundedRectangle(r.expanded(6.0f, 5.0f), 4.0f);
     g.setColour(juce::Colours::white.withAlpha(0.11f));

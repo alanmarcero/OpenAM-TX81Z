@@ -1,6 +1,6 @@
 # OpenAM-TX81Z Hardware Architecture
 
-All facts below are verified against the Yamaha TX81Z Service Manual (pp. 4–5, 15–29), Service News `E-399..E-537`, and disassembly of `TX81Z-v1.6.bin` (CRC32 `ab9b7347`).
+All facts below are verified against the TX81Z Service Manual (pp. 4–5, 15–29), Service News `E-399..E-537`, and disassembly of `TX81Z-v1.6.bin` (CRC32 `ab9b7347`).
 
 ## Clocking
 | Subsystem | Clock | Notes |

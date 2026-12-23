@@ -8,19 +8,8 @@
 namespace tx81z {
 namespace {
 
-const char* kDtBrand =
-#if defined(OPENAM_TX81Z_TRADEMARK_FREE) && OPENAM_TX81Z_TRADEMARK_FREE
-    "OPENAM";
-#else
-    "DTRONICS";
-#endif
-
-const char* kDtModel =
-#if defined(OPENAM_TX81Z_TRADEMARK_FREE) && OPENAM_TX81Z_TRADEMARK_FREE
-    "AM-81Z";
-#else
-    "DT-81Z";
-#endif
+constexpr const char* kDtBrand = "OPENAM";
+constexpr const char* kDtModel = "DT-81Z";
 
 constexpr float kPotStartAngle = -2.3561945f; // -135 deg from 12 o'clock
 constexpr float kPotEndAngle = 2.3561945f;    // +135 deg from 12 o'clock
@@ -204,7 +193,7 @@ int Dt81zPanel::hitTestControl(juce::Point<float> p) const {
     return -1;
 }
 
-void Dt81zPanel::drawDtronicsWordmark(juce::Graphics& g, float w, float h) const {
+void Dt81zPanel::drawProgrammerWordmark(juce::Graphics& g, float w, float h) const {
     auto& fonts = Tx81zFonts::instance();
     auto drawBoldTech = [&](const juce::String& text, float fontH, float kern,
                             juce::Rectangle<float> box, juce::Justification just,
@@ -330,7 +319,7 @@ void Dt81zPanel::ensureChassisCache(int pw, int ph) {
         }
 
         // Subtle brand wordmarks.
-        drawDtronicsWordmark(g, w, h);
+        drawProgrammerWordmark(g, w, h);
     }
 
     // Subtle fixed-seed powder-coat texture grain.

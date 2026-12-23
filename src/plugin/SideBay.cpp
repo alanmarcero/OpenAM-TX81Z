@@ -126,7 +126,7 @@ void SideBay::drawAlgorithmDiagram(juce::Graphics& g, juce::Rectangle<float> box
                                    uint8_t opEnableMask, int selMask, int feedback, bool mini) const {
     struct Pos { float x; float y; }; // normalized in [0,1] for OP1..OP4
     struct Edge { int from; int to; }; // 1..4
-    // Classic Yamaha TX81Z algorithms 1..8 (OP4 top modulator with feedback, OP1.. carriers on bottom).
+    // Classic TX81Z algorithms 1..8 (OP4 top modulator with feedback, OP1.. carriers on bottom).
     static constexpr Pos kPos[8][4] = {
         {{0.50f,0.82f},{0.50f,0.60f},{0.50f,0.38f},{0.50f,0.16f}}, // 1: 4->3->2->1
         {{0.50f,0.82f},{0.50f,0.52f},{0.32f,0.22f},{0.68f,0.22f}}, // 2: (4+3)->2->1

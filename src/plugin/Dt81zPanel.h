@@ -16,7 +16,7 @@
 
 namespace tx81z {
 
-// Picture-perfect DTronics DT-81Z programmer (278 x 163 mm, 37 trim pots + 17 backlit switches).
+// Picture-perfect DT-81Z programmer (278 x 163 mm, 37 trim pots + 17 backlit switches).
 class Dt81zPanel final : public juce::Component {
 public:
     struct Callbacks {
@@ -57,7 +57,7 @@ public:
 private:
     void ensureChassisCache(int pw, int ph);
     void ensureFrameBuffer(int pw, int ph);
-    void drawDtronicsWordmark(juce::Graphics& g, float w, float h) const;
+    void drawProgrammerWordmark(juce::Graphics& g, float w, float h) const;
     void drawPot(juce::Graphics& g, float cx, float cy, float r, float norm, bool hovered, bool divergent) const;
     void drawSwitch(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour litCol, bool isOn, bool hovered, bool divergent) const;
     juce::Colour switchGlowColour(const DtControlDef& def, int val) const;

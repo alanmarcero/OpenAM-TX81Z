@@ -126,6 +126,7 @@ private:
     std::unique_ptr<suite::PatchBrowserComponent> browser_;
     std::unique_ptr<suite::ExtendedSettingsDialog> settings_;
     std::unique_ptr<juce::FileChooser> fileChooser_;
+    juce::TooltipWindow tooltipWindow_{this, 700};
 
     bool dt81zExpanded_ = true;
     bool kbVisible_ = true;

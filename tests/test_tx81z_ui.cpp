@@ -716,6 +716,14 @@ int main() {
               "Right-click on YM3012 DAC opens its parameter menu and keeps the DAC setting");
     }
 
+    // 27. The editor has a TooltipWindow, which the toolbar tooltips need to show.
+    {
+        int tipWindows = 0;
+        for (auto* c : ed.getChildren())
+            tipWindows += (dynamic_cast<juce::TooltipWindow*>(c) != nullptr) ? 1 : 0;
+        check(tipWindows == 1, "The editor has a TooltipWindow");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

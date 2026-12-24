@@ -1,5 +1,14 @@
 # OpenAM-TX81Z changes
 
+## 1.0.4
+- Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
+- Right-click and Alt-click on the rack-row buttons (DT-81Z, LOAD ROM, IMPORT .SYX, SAVE .SYX, SYSEX OFF, CHORD, DIAG, REBOOT and REF CARD) do nothing. Before, they ran the button.
+- Right-click or Alt-click on YM3012 DAC opens Lock Param, CC Assignment and Value, as on the VOLUME and WIDTH sliders. Before, it toggled the DAC.
+- The toolbar has no Drag WAV button. It had nothing to render, so a drag made no file.
+- Tooltips appear on the toolbar and patch browser controls. The editor had no tooltip window, so their text never showed.
+- The rack-row buttons and the VOLUME and WIDTH sliders have tooltips.
+- EG SHIFT shows OFF, 48, 24 or 12, and REVERB RATE shows OFF at 0, in the DT-81Z readout and in the host, as the owner's manual gives them (pp. 20 and 24). They showed 0 to 3 and 0. Parameter IDs and saved values are unchanged.
+
 ## 1.0.3
 - CRS values 43, 44, 46 and 47 play the frequency ratios of the ROM table. Two pairs were swapped and played 1.5 and 3.6 cents off.
 - MIDI events play at their sample position in the host block. They played at the block start, up to one block early, and the output changed with the buffer size.

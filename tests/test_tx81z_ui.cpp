@@ -504,6 +504,78 @@ int main() {
         check(loadedSource == 2 && loadedDirection == 1, "PAN MOD SOURCE and PAN DIRECTION keep their own values in ROM mode");
     }
 
+    // 23. With the ROM, host parameter bursts reach the firmware and the saved state.
+    if (std::filesystem::exists(romZip)) {
+        const auto noteDb = [](tx81z::OpenAMTX81ZProcessor& p) {
+            juce::AudioBuffer<float> block(2, 32);
+            juce::MidiBuffer none;
+            for (int b = 0; b < 450; ++b)
+                p.processBlock(block, none);
+            double sumSq = 0.0;
+            for (int b = 0; b < 750; ++b) {
+                juce::MidiBuffer midi;
+                if (b == 0)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, 48, static_cast<juce::uint8>(100)), 0);
+                if (b == 749)
+                    midi.addEvent(juce::MidiMessage::noteOff(1, 48), 0);
+                p.processBlock(block, midi);
+                for (int i = 0; i < block.getNumSamples(); ++i)
+                    sumSq += block.getSample(0, i) * block.getSample(0, i);
+            }
+            return 10.0 * std::log10(sumSq / (750.0 * 32.0) + 1.0e-30);
+        };
+        juce::String msg;
+        tx81z::OpenAMTX81ZProcessor swept;
+        swept.prepareToPlay(48000.0, 32);
+        swept.loadRomFile(juce::File(romZip.string()), msg);
+        const double beforeDb = noteDb(swept);
+        auto* ams = swept.apvts().getParameter("ams");
+        const float amsDefault = ams->getValue();
+        juce::Random rng(99);
+        juce::AudioBuffer<float> block(2, 32);
+        juce::MidiBuffer none;
+        for (int b = 0; b < 750; ++b) {
+            ams->setValueNotifyingHost(rng.nextFloat());
+            swept.processBlock(block, none);
+        }
+        ams->setValueNotifyingHost(amsDefault);
+        const double afterDb = noteDb(swept);
+        std::printf("ROM automation every 32 samples: note %.2f dB before, %.2f dB after\n", beforeDb, afterDb);
+        check(std::abs(afterDb - beforeDb) < 1.0, "A parameter changed every 32 samples leaves the next note at its level");
+
+        tx81z::OpenAMTX81ZProcessor burst;
+        burst.prepareToPlay(48000.0, 512);
+        burst.loadRomFile(juce::File(romZip.string()), msg);
+        for (int b = 0; b < 94; ++b)
+            renderPeak(burst, none);
+        for (auto* prm : burst.getParameters())
+            prm->setValueNotifyingHost(rng.nextFloat());
+        for (int b = 0; b < 19; ++b)
+            renderPeak(burst, none);
+        juce::MemoryBlock burstState;
+        burst.getStateInformation(burstState);
+        tx81z::OpenAMTX81ZProcessor loaded;
+        loaded.prepareToPlay(48000.0, 512);
+        loaded.loadRomFile(juce::File(romZip.string()), msg);
+        loaded.setStateInformation(burstState.getData(), static_cast<int>(burstState.getSize()));
+        for (int b = 0; b < 47; ++b)
+            renderPeak(loaded, none);
+        int lost = 0;
+        for (int i = 0; i < burst.getParameters().size(); ++i) {
+            auto* want = burst.getParameters()[i];
+            auto* got = loaded.getParameters()[i];
+            const auto wantText = want->getText(want->getValue(), 32);
+            const auto gotText = got->getText(got->getValue(), 32);
+            if (wantText == gotText)
+                continue;
+            ++lost;
+            std::printf("  %s: %s saved, %s loaded\n", want->getName(32).toRawUTF8(), wantText.toRawUTF8(), gotText.toRawUTF8());
+        }
+        std::printf("ROM burst: %d of %d parameters lost by a state saved 0.2 s after the burst\n", lost,
+                    burst.getParameters().size());
+        check(lost == 0, "A state saved 0.2 s after a burst of host parameter changes keeps every value");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

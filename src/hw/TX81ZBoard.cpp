@@ -21,6 +21,12 @@ constexpr uint16_t kSramGreeting = 0x7740;
 constexpr uint16_t kSramOpOn = 0x776E; // OP1..OP4 at 776E..7771 (ROM B1:$DB46)
 constexpr uint64_t kMidiByteCycles = 573; // 1.7897725 MHz / 3125 B/s
 constexpr double kCpuCyclesPerNative = 32.0; // (7.15909/4) / (3.579545/64)
+// queuedParams_ index of parameter 0 in group 0x10 (effects), 0x12 (VCED) and 0x13 (ACED).
+constexpr size_t kQueuedEffects = 0;
+constexpr size_t kQueuedVced = 2 * 128;
+constexpr size_t kQueuedAced = 3 * 128;
+// The firmware stores a parameter change at most 0.16 s after the send. Queued values show for 0.5 s after it.
+constexpr auto kQueuedParamShowCycles = static_cast<uint64_t>(0.5 * HD63B03XP::DEFAULT_E_CLOCK_HZ);
 
 constexpr uint32_t swBit(PanelSwitch sw) {
     return 1u << static_cast<uint8_t>(sw);
@@ -160,6 +166,9 @@ void TX81ZBoard::powerOn(DiagBoot diag) {
     midiHead_ = 0;
     midiTail_ = 0;
     nextMidiRxCycle_ = 0;
+    queuedParams_.fill(0);
+    paramsToSend_.reset();
+    showParamsUntilCycle_ = 0;
     cpuPerNativeAccum_ = 0.0;
     switchDownMask_ = 0;
     releaseCycle_.fill(0);
@@ -227,6 +236,8 @@ void TX81ZBoard::processAudio(float* outL, float* outR, int numSamples, double s
 }
 
 void TX81ZBoard::stepOneNativeSample() {
+    if (midiHead_ == midiTail_ && paramsToSend_.any())
+        sendNextParamChange();
     cpuPerNativeAccum_ += kCpuCyclesPerNative;
     const uint32_t budget = static_cast<uint32_t>(cpuPerNativeAccum_);
     cpuPerNativeAccum_ -= static_cast<double>(budget);
@@ -253,6 +264,33 @@ void TX81ZBoard::drainMidiRx() {
     cpu_.receiveSciByte(b);
     // Keep turboMidi comfortably under firmware's 64-byte SCI RX ring ($7DCC) fill rate.
     nextMidiRxCycle_ = cpu_.totalCycles() + (turboMidi_ ? 320u : kMidiByteCycles);
+}
+
+// Each v1.0 to v1.6 ROM keeps the read address of its receive ring at $B6 and the write address at $BA.
+void TX81ZBoard::sendNextParamChange() {
+    const int readAddr = (cpu_.readInternalRam(0xB6) << 8) | cpu_.readInternalRam(0xB7);
+    const int writeAddr = (cpu_.readInternalRam(0xBA) << 8) | cpu_.readInternalRam(0xBB);
+    if (readAddr != writeAddr)
+        return;
+    for (size_t n = 0; n < queuedParams_.size(); ++n) {
+        const size_t slot = (nextParamSlot_ + n) % queuedParams_.size();
+        if (!paramsToSend_.test(slot))
+            continue;
+        paramsToSend_.reset(slot);
+        nextParamSlot_ = slot + 1;
+        showParamsUntilCycle_ = cpu_.totalCycles() + kQueuedParamShowCycles;
+        const auto ch = static_cast<uint8_t>(0x10u | midiTxChannelForSysex());
+        const auto group = static_cast<uint8_t>(0x10u | (slot >> 7));
+        const auto param = static_cast<uint8_t>(slot & 0x7Fu);
+        const auto value = static_cast<uint8_t>(queuedParams_[slot] & 0x7Fu);
+        // The firmware takes pan direction as effect parameter 4 and pan select as 5, the reverse of their EFEDS order.
+        const auto effectParam = static_cast<uint8_t>((param == 4 || param == 5) ? (param ^ 1u) : param);
+        const uint8_t effectMsg[8] = {0xF0, 0x43, ch, 0x10, 0x7C, effectParam, value, 0xF7};
+        const uint8_t voiceMsg[7] = {0xF0, 0x43, ch, group, param, value, 0xF7};
+        if (group == 0x10) sendMidiBytes(effectMsg, sizeof(effectMsg));
+        if (group != 0x10) sendMidiBytes(voiceMsg, sizeof(voiceMsg));
+        return;
+    }
 }
 
 void TX81ZBoard::updateScheduledReleases() {
@@ -461,6 +499,15 @@ void TX81ZBoard::sendMidiProgramChange(uint8_t ch, uint8_t prog) {
     sendMidiBytes(msg, 2);
 }
 
+void TX81ZBoard::queueParamChange(uint8_t group, uint8_t param, uint8_t value) {
+    // The firmware has stored all values of an earlier burst.
+    if (paramsToSend_.none() && cpu_.totalCycles() >= showParamsUntilCycle_)
+        queuedParams_.fill(0);
+    const size_t slot = static_cast<size_t>(group & 0x03u) * 128u + (param & 0x7Fu);
+    queuedParams_[slot] = static_cast<uint8_t>(0x80u | (value & 0x7Fu));
+    paramsToSend_.set(slot);
+}
+
 bool TX81ZBoard::loadSram(const uint8_t* data, size_t len) {
     if (data == nullptr || len != SRAM_SIZE)
         return false;
@@ -494,21 +541,34 @@ VoicePatch TX81ZBoard::readVoiceEditBuffer() const {
     if (readSram(kSramOpOn + 1) != 0) mask |= 0x04u; // OP2
     if (readSram(kSramOpOn + 2) != 0) mask |= 0x02u; // OP3
     if (readSram(kSramOpOn + 3) != 0) mask |= 0x01u; // OP4
-    v.opEnableMask = mask;
+    v.opEnableMask = static_cast<uint8_t>(shownEditByte(kQueuedVced + 93, mask) & 0x0Fu);
+    for (size_t p = 0; p < 87; ++p)
+        v.vced[p] = shownEditByte(kQueuedVced + p, v.vced[p]);
+    for (size_t p = 0; p < kAcedSize; ++p)
+        v.aced[p] = shownEditByte(kQueuedAced + p, v.aced[p]);
     clampVoicePatch(v);
     return v;
 }
 
+// The edit buffer shows a queued value until the firmware has had the time to store it.
+uint8_t TX81ZBoard::shownEditByte(size_t slot, uint8_t sramValue) const {
+    const bool isQueued = (queuedParams_[slot] & 0x80u) != 0;
+    const bool mayBeUnstored = paramsToSend_.any() || cpu_.totalCycles() < showParamsUntilCycle_;
+    if (!isQueued || !mayBeUnstored)
+        return sramValue;
+    return static_cast<uint8_t>(queuedParams_[slot] & 0x7Fu);
+}
+
 EffectSettings TX81ZBoard::readEffectSettings() const {
     EffectSettings e;
-    e.delayTime = std::min<uint8_t>(readSram(kSramEfeds + 0), 127);
-    e.delayPitch = std::min<uint8_t>(readSram(kSramEfeds + 1), 48);
-    e.delayFeedback = std::min<uint8_t>(readSram(kSramEfeds + 2), 7);
-    e.delayLevel = std::min<uint8_t>(readSram(kSramEfeds + 3), 99);
-    e.panSelect = std::min<uint8_t>(readSram(kSramEfeds + 4), 2);
-    e.panDirection = readSram(kSramEfeds + 5) & 1u;
-    e.panRange = std::min<uint8_t>(readSram(kSramEfeds + 6), 99);
-    e.chorus = (readSram(static_cast<uint16_t>(kSramVcedEdit + 70)) & 1u) != 0;
+    e.delayTime = std::min<uint8_t>(shownEditByte(kQueuedEffects + 0, readSram(kSramEfeds + 0)), 127);
+    e.delayPitch = std::min<uint8_t>(shownEditByte(kQueuedEffects + 1, readSram(kSramEfeds + 1)), 48);
+    e.delayFeedback = std::min<uint8_t>(shownEditByte(kQueuedEffects + 2, readSram(kSramEfeds + 2)), 7);
+    e.delayLevel = std::min<uint8_t>(shownEditByte(kQueuedEffects + 3, readSram(kSramEfeds + 3)), 99);
+    e.panSelect = std::min<uint8_t>(shownEditByte(kQueuedEffects + 4, readSram(kSramEfeds + 4)), 2);
+    e.panDirection = shownEditByte(kQueuedEffects + 5, readSram(kSramEfeds + 5)) & 1u;
+    e.panRange = std::min<uint8_t>(shownEditByte(kQueuedEffects + 6, readSram(kSramEfeds + 6)), 99);
+    e.chorus = (shownEditByte(kQueuedVced + 70, readSram(static_cast<uint16_t>(kSramVcedEdit + 70))) & 1u) != 0;
     return e;
 }
 
@@ -534,6 +594,8 @@ std::string TX81ZBoard::perfName(int index0to23) const {
 void TX81ZBoard::loadVoiceIntoEditBuffer(const VoicePatch& v) {
     if (!romLoaded_)
         return;
+    queuedParams_.fill(0);
+    paramsToSend_.reset();
     const uint8_t prevSysex = readSram(0x756C);
     writeSram(0x756C, 0x01);
     const uint8_t ch = midiTxChannelForSysex();

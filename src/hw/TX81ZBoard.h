@@ -8,6 +8,7 @@
 #include "../dsp/Ym2414Synth.h"
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -71,6 +72,9 @@ public:
     void sendMidiCc(uint8_t ch, uint8_t cc, uint8_t val);
     void sendMidiPitchBend(uint8_t ch, int value14);
     void sendMidiProgramChange(uint8_t ch, uint8_t prog);
+    // Sends the latest value of each parameter (group 0x10 effects, 0x12 VCED, 0x13 ACED) as one message after the
+    // firmware reads all earlier bytes. A full receive ring makes the firmware delete all bytes in it.
+    void queueParamChange(uint8_t group, uint8_t param, uint8_t value);
     void setMidiOutCallback(std::function<void(uint8_t)> cb) { midiOutCb_ = std::move(cb); }
     void setTurboMidi(bool on) { turboMidi_ = on; }
 
@@ -111,6 +115,8 @@ private:
     uint8_t switchBitsP6() const;
     void stepOneNativeSample();
     void drainMidiRx();
+    void sendNextParamChange();
+    uint8_t shownEditByte(size_t slot, uint8_t sramValue) const;
     void updateScheduledReleases();
     void initMicrotuneTables();
 
@@ -138,6 +144,12 @@ private:
     uint64_t nextMidiRxCycle_ = 0;
     bool turboMidi_ = false;
     double cpuPerNativeAccum_ = 0.0;
+
+    // queueParamChange values at (group & 3) * 128 + param, with bit 7 set.
+    std::array<uint8_t, 512> queuedParams_{};
+    std::bitset<512> paramsToSend_;
+    size_t nextParamSlot_ = 0;
+    uint64_t showParamsUntilCycle_ = 0;
 
     std::function<void(uint8_t)> midiOutCb_;
 };

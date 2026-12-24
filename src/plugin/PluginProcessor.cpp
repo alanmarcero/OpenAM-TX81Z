@@ -36,13 +36,6 @@ uint8_t getVoiceControlValue(const VoicePatch& v, const EffectSettings& e, const
     return 0;
 }
 
-// The firmware takes pan direction as effect parameter 4 and pan select as 5, the reverse of their EFEDS order.
-uint8_t firmwareEffectParam(uint8_t efedsIndex) {
-    if (efedsIndex == 4 || efedsIndex == 5)
-        return static_cast<uint8_t>(efedsIndex ^ 1u);
-    return efedsIndex;
-}
-
 uint64_t hashVoice(const VoicePatch& v) {
     uint64_t h = 14695981039346656037ull;
     for (uint8_t b : v.vced) { h ^= b; h *= 1099511628211ull; }
@@ -424,8 +417,7 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
         }
         if (c.type == CmdType::ParamChange) {
             if (useRom) {
-                const uint8_t msg[7] = {0xF0, 0x43, static_cast<uint8_t>(0x10u | ch), c.a, c.b, c.c, 0xF7};
-                board_.sendMidiBytes(msg, 7);
+                board_.queueParamChange(c.a, c.b, c.c);
                 return;
             }
             standalone_.applyParamChange(c.a, c.b, c.c);
@@ -433,8 +425,7 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
         }
         if (c.type == CmdType::EffectChange) {
             if (useRom) {
-                const uint8_t msg[8] = {0xF0, 0x43, static_cast<uint8_t>(0x10u | ch), 0x10, 0x7C, firmwareEffectParam(c.b), c.c, 0xF7};
-                board_.sendMidiBytes(msg, 8);
+                board_.queueParamChange(c.a, c.b, c.c);
                 return;
             }
             standalone_.applyEffectParamChange(c.b, c.c);
@@ -619,19 +610,12 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             if (v == b.lastVal)
                 continue;
             b.lastVal = v;
-            if (b.isEffect) {
-                if (useRom) {
-                    const uint8_t msg[8] = {0xF0, 0x43, static_cast<uint8_t>(0x10u | ch), 0x10, 0x7C,
-                                            firmwareEffectParam(b.param), static_cast<uint8_t>(v), 0xF7};
-                    board_.sendMidiBytes(msg, 8);
-                    continue;
-                }
-                standalone_.applyEffectParamChange(b.param, static_cast<uint8_t>(v));
+            if (useRom) {
+                board_.queueParamChange(b.group, b.param, static_cast<uint8_t>(v));
                 continue;
             }
-            if (useRom) {
-                const uint8_t msg[7] = {0xF0, 0x43, static_cast<uint8_t>(0x10u | ch), b.group, b.param, static_cast<uint8_t>(v), 0xF7};
-                board_.sendMidiBytes(msg, 7);
+            if (b.isEffect) {
+                standalone_.applyEffectParamChange(b.param, static_cast<uint8_t>(v));
                 continue;
             }
             standalone_.applyParamChange(b.group, b.param, static_cast<uint8_t>(v));
@@ -639,8 +623,7 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         if (hasOpMask && curOpMask != lastOpEnableMask_) {
             lastOpEnableMask_ = curOpMask;
             if (useRom) {
-                const uint8_t msg[7] = {0xF0, 0x43, static_cast<uint8_t>(0x10u | ch), 0x12, 93, curOpMask, 0xF7};
-                board_.sendMidiBytes(msg, 7);
+                board_.queueParamChange(0x12, 93, curOpMask);
             } else {
                 standalone_.applyParamChange(0x12, 93, curOpMask);
             }

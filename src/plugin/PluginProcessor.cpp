@@ -498,19 +498,18 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     const uint8_t ch = useRom ? board_.midiTxChannelForSysex() : 0u;
     board_.setTurboMidi(rt.turboMidi);
 
-    for (const auto meta : midiMessages) {
-        const auto msg = meta.getMessage();
+    const auto dispatchMidi = [&](const juce::MidiMessage& msg) {
         const uint8_t* raw = msg.getRawData();
         const int sz = msg.getRawDataSize();
         if (sz <= 0)
-            continue;
+            return;
         if (msg.isSysEx()) {
             if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
             if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
-            continue;
+            return;
         }
         if (rt.midiChannelFilter > 0 && msg.getChannel() != rt.midiChannelFilter)
-            continue;
+            return;
 
         if (msg.isController()) {
             const int cc = msg.getControllerNumber();
@@ -528,7 +527,7 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 const uint8_t inv[3] = {raw[0], 64u, static_cast<uint8_t>(127 - val)};
                 if (useRom) board_.sendMidiBytes(inv, 3);
                 if (!useRom) standalone_.handleMidiMessage(inv, 3);
-                continue;
+                return;
             }
             // The firmware ignores CC 120 and 121: send the pedal-up both imply, and All Notes Off for 120.
             const auto channel = static_cast<uint8_t>(msg.getChannel() - 1);
@@ -538,21 +537,21 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 board_.sendMidiCc(channel, 123, 0);
             if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
             if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
-            continue;
+            return;
         }
         if (msg.isProgramChange()) {
             if (rt.ignoreProgramChange)
-                continue;
+                return;
             midiCc_.clearPerformance();
             if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
             else pendingStandalonePc_.store(std::clamp(msg.getProgramChangeNumber(), 0, 127), std::memory_order_relaxed);
-            continue;
+            return;
         }
         if (msg.isPitchWheel()) {
             pitchBendNow_.store(msg.getPitchWheelValue(), std::memory_order_relaxed);
             if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
             if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
-            continue;
+            return;
         }
         if (msg.isNoteOn()) {
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
@@ -562,7 +561,7 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             const uint8_t shaped[3] = {raw[0], static_cast<uint8_t>(note & 0x7F), vel};
             if (useRom) board_.sendMidiBytes(shaped, 3);
             if (!useRom) standalone_.handleMidiMessage(shaped, 3);
-            continue;
+            return;
         }
         if (msg.isNoteOff()) {
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
@@ -571,19 +570,18 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             const uint8_t shaped[3] = {raw[0], static_cast<uint8_t>(note & 0x7F), raw[2]};
             if (useRom) board_.sendMidiBytes(shaped, 3);
             if (!useRom) standalone_.handleMidiMessage(shaped, 3);
-            continue;
+            return;
         }
         if (msg.isChannelPressure()) {
             const uint8_t shapedVal = static_cast<uint8_t>(suite::shapeVelocity127(msg.getChannelPressureValue(), rt.aftertouchCurve));
             const uint8_t atMsg[2] = {raw[0], shapedVal};
             if (useRom) board_.sendMidiBytes(atMsg, 2);
             if (!useRom) standalone_.handleMidiMessage(atMsg, 2);
-            continue;
+            return;
         }
         if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
         if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
-    }
-    midiMessages.clear();
+    };
 
     drainCmdsOnAudioThread(sampleRate_);
 
@@ -647,6 +645,9 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     float* outL = buffer.getWritePointer(0);
     float* outR = (numCh > 1) ? buffer.getWritePointer(1) : outL;
     if (chunkMax <= 0) {
+        for (const auto meta : midiMessages)
+            dispatchMidi(meta.getMessage());
+        midiMessages.clear();
         buffer.clear();
         return;
     }
@@ -669,9 +670,14 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
+    // Send each MIDI event when the render reaches its sample position.
+    auto nextEvent = midiMessages.cbegin();
     int offset = 0;
     while (offset < numSamples) {
-        const int n = std::min(numSamples - offset, chunkMax);
+        for (; nextEvent != midiMessages.cend() && (*nextEvent).samplePosition <= offset; ++nextEvent)
+            dispatchMidi((*nextEvent).getMessage());
+        const int end = nextEvent != midiMessages.cend() ? std::min((*nextEvent).samplePosition, numSamples) : numSamples;
+        const int n = std::min(end - offset, chunkMax);
         float* sl = scratchL_.data();
         float* sr = scratchR_.data();
         if (useRom) board_.processAudio(sl, sr, n, sampleRate_);
@@ -700,6 +706,9 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
         offset += n;
     }
+    for (; nextEvent != midiMessages.cend(); ++nextEvent)
+        dispatchMidi((*nextEvent).getMessage());
+    midiMessages.clear();
 
     if (useRom) {
         for (size_t i = 0; i < swHoldSamples_.size(); ++i) {

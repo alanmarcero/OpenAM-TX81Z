@@ -345,6 +345,29 @@ int main() {
     check(limBtn->getButtonText() == "LIM:-" && limBtn->findColour(juce::TextButton::buttonColourId) == darkColour,
           "LIM button goes dark when the host turns the limiter off");
 
+    // 17. A note keeps its sample position at any host block size.
+    const auto renderNoteAt1000 = [](int blockSize) {
+        tx81z::OpenAMTX81ZProcessor p;
+        p.prepareToPlay(48000.0, 2048);
+        juce::AudioBuffer<float> out(2, 4096);
+        for (int start = 0; start < out.getNumSamples(); start += blockSize) {
+            juce::AudioBuffer<float> block(2, blockSize);
+            juce::MidiBuffer midi;
+            if (start <= 1000 && 1000 < start + blockSize)
+                midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 1000 - start);
+            p.processBlock(block, midi);
+            for (int c = 0; c < 2; ++c)
+                out.copyFrom(c, start, block, c, 0, blockSize);
+        }
+        return out;
+    };
+    const auto blocks512 = renderNoteAt1000(512);
+    auto diff2048 = renderNoteAt1000(2048);
+    for (int c = 0; c < 2; ++c)
+        diff2048.addFrom(c, 0, blocks512, c, 0, blocks512.getNumSamples(), -1.0f);
+    check(blocks512.getMagnitude(0, blocks512.getNumSamples()) > 0.01f && diff2048.getMagnitude(0, diff2048.getNumSamples()) == 0.0f,
+          "A note at sample 1000 renders the same with 512 and 2048 sample blocks");
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

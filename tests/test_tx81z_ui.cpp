@@ -311,6 +311,13 @@ int main() {
     check(suite::LastSessionState(proc, "OpenAM-TX81Z").standaloneSettingsFile() == standaloneOptions.getDefaultFile(),
           "Crash recovery checks the Standalone app settings file");
 
+    // 14. Validators and test hosts do not overwrite the last-session file.
+    check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
+              && suite::LastSessionState::isPluginHelperProcessName("pluginval")
+              && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost"),
+          "auvaltool, pluginval and vst3plugintesthost count as helper processes");
+    check(!suite::LastSessionState::isPluginHelperProcessName("reaper"), "A DAW does not count as a helper process");
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

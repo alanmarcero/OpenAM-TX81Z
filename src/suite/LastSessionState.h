@@ -241,13 +241,25 @@ public:
 
     bool isDirty() const noexcept { return dirty_.load(std::memory_order_acquire); }
 
+    static bool isPluginHelperProcessName(const juce::String &exeLower)
+    {
+        return exeLower.contains("vst3_helper")
+            || exeLower.contains("lv2_helper")
+            || exeLower == "auval"
+            || exeLower == "auvaltool"
+            || exeLower.contains("pluginval")
+            || exeLower.contains("vst3plugintesthost")
+            || exeLower.contains("openamtx81zshot")
+            || exeLower.startsWith("test_tx81z_");
+    }
+
 private:
     static bool isPluginHelperProcess()
     {
         const auto exe = juce::File::getSpecialLocation(juce::File::hostApplicationPath)
                              .getFileNameWithoutExtension()
                              .toLowerCase();
-        return exe.contains("vst3_helper") || exe.contains("lv2_helper");
+        return isPluginHelperProcessName(exe);
     }
 
     static juce::String lockNameFor(const juce::File &file)

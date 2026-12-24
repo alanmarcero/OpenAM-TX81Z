@@ -445,6 +445,34 @@ int main() {
         check(std::abs(restoredDb - savedDb) < 1.0, "A ROM state saved after a program change plays at the same level when loaded");
     }
 
+    // 21. The Standalone Rec WAV records the output, and the metronome clicks while it is on.
+    {
+        auto& bridge = suite::StandaloneAudioBridge::instance();
+        tx81z::OpenAMTX81ZProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        const auto take = juce::File::createTempFile(".wav");
+        bridge.startRecordingWav(take, 48000.0);
+        juce::MidiBuffer none;
+        for (int b = 0; b < 10; ++b)
+            renderPeak(p, none);
+        bridge.stopRecordingWav();
+        std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(take.createInputStream().release(), true));
+        const auto frames = reader != nullptr ? reader->lengthInSamples : juce::int64{-1};
+        reader.reset();
+        take.deleteFile();
+
+        juce::AudioDeviceManager standaloneDevices;
+        bridge.setDeviceManager(&standaloneDevices);
+        bridge.setMetronomeEnabled(true);
+        const float clickPeak = renderPeak(p, none);
+        bridge.setMetronomeEnabled(false);
+        bridge.setDeviceManager(nullptr);
+        std::printf("Standalone: Rec WAV wrote %lld of 5120 frames, metronome peak %.3f\n", static_cast<long long>(frames),
+                    static_cast<double>(clickPeak));
+        check(frames == 5120, "Rec WAV writes every rendered sample");
+        check(clickPeak > 0.05f, "The Standalone metronome clicks while it is on");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

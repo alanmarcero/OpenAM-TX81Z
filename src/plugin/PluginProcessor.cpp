@@ -707,6 +707,10 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         }
         postFx_.process(sl, sr, n, rt.postFx, bpm);
         limiter_.process(sl, sr, n);
+        auto& bridge = suite::StandaloneAudioBridge::instance();
+        bridge.mixMetronomeIfEnabled(sl, sr, n, sampleRate_);
+        const float* tapPtrs[2] = {sl, sr};
+        bridge.tapAudioBlock(tapPtrs, 2, n);
 
         if (numCh == 1) {
             for (int i = 0; i < n; ++i)

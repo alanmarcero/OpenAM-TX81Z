@@ -479,6 +479,31 @@ int main() {
         check(clickPeak > 0.05f, "The Standalone metronome clicks while it is on");
     }
 
+    // 22. With the ROM, PAN MOD SOURCE and PAN DIRECTION reach the firmware as themselves.
+    if (std::filesystem::exists(romZip)) {
+        juce::String msg;
+        tx81z::OpenAMTX81ZProcessor panned;
+        panned.prepareToPlay(48000.0, 512);
+        panned.loadRomFile(juce::File(romZip.string()), msg);
+        auto* source = panned.apvts().getParameter("ef_psel");
+        auto* direction = panned.apvts().getParameter("ef_pdir");
+        source->setValueNotifyingHost(source->convertTo0to1(2.0f));
+        direction->setValueNotifyingHost(direction->convertTo0to1(1.0f));
+        juce::MidiBuffer none;
+        for (int b = 0; b < 47; ++b)
+            renderPeak(panned, none);
+        juce::MemoryBlock panState;
+        panned.getStateInformation(panState);
+        tx81z::OpenAMTX81ZProcessor loaded;
+        loaded.prepareToPlay(48000.0, 512);
+        loaded.loadRomFile(juce::File(romZip.string()), msg);
+        loaded.setStateInformation(panState.getData(), static_cast<int>(panState.getSize()));
+        const auto loadedSource = std::lround(loaded.apvts().getRawParameterValue("ef_psel")->load());
+        const auto loadedDirection = std::lround(loaded.apvts().getRawParameterValue("ef_pdir")->load());
+        std::printf("ROM pan: source %ld, direction %ld after a state reload\n", loadedSource, loadedDirection);
+        check(loadedSource == 2 && loadedDirection == 1, "PAN MOD SOURCE and PAN DIRECTION keep their own values in ROM mode");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

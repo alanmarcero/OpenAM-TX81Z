@@ -572,8 +572,22 @@ void OpenAMTX81ZEditor::toggleSettingsOverlay(bool show) {
     };
     cb.onClose = [this]() { toggleSettingsOverlay(false); };
     auto hw = proc_.buildHardwareRomInfo([this]() { browseRomFile(); });
+    suite::ExtendedSettingsCapabilities caps;
+    caps.showQuality = false;
+    caps.showSafetyBuffer = false;
+    caps.showMulticore = false;
+    caps.showOpenGl = false;
+    caps.showPitchBendOverride = false;
+    caps.showMpe = false;
+    caps.showMacros = false;
+    caps.showTuningControls = false;
+    caps.showVoiceControls = false;
+    caps.showVintageDrift = false;
+    caps.showVoiceSpread = false;
+    caps.showTooltips = false;
+    caps.showHoverBar = false;
     settings_ = std::make_unique<suite::ExtendedSettingsDialog>(
-        proc_.extendedSettings(), &proc_.midiCc(), &proc_.mtsClient(), hw, std::move(cb), "OpenAM-TX81Z");
+        proc_.extendedSettings(), &proc_.midiCc(), &proc_.mtsClient(), hw, std::move(cb), "OpenAM-TX81Z", caps);
     settings_->setTheme(suite::ToolbarTheme::forTheme(suite::UiTheme::DarkGraphite, juce::Colour(0xffb73235)));
     stage_.addAndMakeVisible(*settings_);
     settings_->setVisible(true);

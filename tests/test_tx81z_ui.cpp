@@ -22,6 +22,30 @@ void check(bool cond, const char* msg) {
     ++gFails;
 }
 
+juce::Button* findButtonByTitle(juce::Component& root, const juce::String& title) {
+    if (auto* b = dynamic_cast<juce::Button*>(&root); b != nullptr && b->getTitle() == title)
+        return b;
+    for (auto* child : root.getChildren()) {
+        if (auto* found = findButtonByTitle(*child, title))
+            return found;
+    }
+    return nullptr;
+}
+
+// Collects label and button text, including tab pages that are not on screen.
+void collectTexts(juce::Component& root, juce::StringArray& out) {
+    if (auto* l = dynamic_cast<juce::Label*>(&root))
+        out.add(l->getText());
+    if (auto* b = dynamic_cast<juce::Button*>(&root))
+        out.add(b->getButtonText());
+    if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&root)) {
+        for (int i = 0; i < tabs->getNumTabs(); ++i)
+            collectTexts(*tabs->getTabContentComponent(i), out);
+    }
+    for (auto* child : root.getChildren())
+        collectTexts(*child, out);
+}
+
 float renderPeak(tx81z::OpenAMTX81ZProcessor& p, juce::MidiBuffer& midi) {
     juce::AudioBuffer<float> buf(2, 512);
     p.processBlock(buf, midi);
@@ -256,7 +280,20 @@ int main() {
     const int fit = tx81z::OpenAMTX81ZEditor::computeFittedWidth(1440, 910, {0, 0, 1280, 720});
     check(fit >= 720 && fit < 1280, "computeFittedWidth fits 1280x720 display");
 
-    // 11. Stuck notes, without a ROM and with the v1.6 ROM when the dump is present.
+    // 11. Extended Settings hides the controls that no TX81Z code reads.
+    findButtonByTitle(ed, "Settings")->onClick();
+    juce::StringArray settingsTexts;
+    collectTexts(ed, settingsTexts);
+    check(settingsTexts.contains("Velocity Curve:"), "Settings dialog shows the wired Velocity Curve");
+    for (const char* unread : {"Realtime Quality:", "Offline Render Quality:", "HW Safety Buffer:", "CPU Multicore Processing",
+                               "OpenGL UI Acceleration (restart editor)", "Pitch Bend Override:",
+                               "Enable MPE (Per-Note Bend / Slide CC74 / Pressure)", "Assignable Macros (1-8):",
+                               "Master A4 (Hz):", "Fine Tune (cents):", "Polyphony Limit (0=Def):", "Vintage Drift:",
+                               "Stereo Voice Spread:", "Voice Steal Priority:", "Mono Note Priority:", "Show Tooltips",
+                               "Show Docked Bottom Hover Parameter Bar"})
+        check(!settingsTexts.contains(unread), unread);
+
+    // 12. Stuck notes, without a ROM and with the v1.6 ROM when the dump is present.
     checkStuckNotes({});
     const auto romZip = std::filesystem::absolute(tx81z_test::findDumpDir() + "/yamaha_tx81z_v1.6.zip");
     if (std::filesystem::exists(romZip))

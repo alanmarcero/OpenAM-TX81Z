@@ -724,6 +724,21 @@ int main() {
         check(tipWindows == 1, "The editor has a TooltipWindow");
     }
 
+    // 28. Each toolbar and rack control has hover text.
+    {
+        int noTip = 0;
+        for (auto* c : barAndRack) {
+            auto* b = dynamic_cast<juce::Button*>(c);
+            const bool control = b != nullptr || dynamic_cast<juce::Slider*>(c) != nullptr
+                                 || dynamic_cast<juce::ComboBox*>(c) != nullptr;
+            if (!control || !c->isVisible() || dynamic_cast<juce::SettableTooltipClient*>(c)->getTooltip().isNotEmpty())
+                continue;
+            ++noTip;
+            std::printf("no hover text: %s\n", b != nullptr ? b->getButtonText().toRawUTF8() : "slider");
+        }
+        check(noTip == 0, "Each toolbar and rack control has hover text");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

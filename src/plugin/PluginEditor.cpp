@@ -183,6 +183,7 @@ OpenAMTX81ZEditor::OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor)
         s.setSliderStyle(juce::Slider::LinearHorizontal);
         s.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         s.setWantsKeyboardFocus(false);
+        s.setTooltip(proc_.apvts().getParameter(id)->getName(64));
         s.setColour(juce::Slider::trackColourId, juce::Colour(0xffb73235));
         s.setColour(juce::Slider::backgroundColourId, juce::Colour(0xff0b0c0f));
         s.setColour(juce::Slider::thumbColourId, juce::Colour(0xffe8eaee));

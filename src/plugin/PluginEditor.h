@@ -97,25 +97,25 @@ private:
     Tx81zLookAndFeel laf_;
     StageComponent stage_;
     suite::SuiteToolbar toolbar_;
-    suite::MenuGuard<juce::TextButton> dtToggleBtn_{"DT-81Z"};
-    suite::MenuGuard<juce::TextButton> loadRomBtn_{"LOAD ROM"};
-    suite::MenuGuard<juce::TextButton> importSyxBtn_{"IMPORT .SYX"};
-    suite::MenuGuard<juce::TextButton> saveSyxBtn_{"SAVE .SYX"};
+    suite::MenuGuard<juce::TextButton> dtToggleBtn_{"DT-81Z", "Show or hide the DT-81Z programmer"};
+    suite::MenuGuard<juce::TextButton> loadRomBtn_{"LOAD ROM", "Load the TX81Z firmware ROM (.bin, .rom or .zip)"};
+    suite::MenuGuard<juce::TextButton> importSyxBtn_{"IMPORT .SYX", "Import a TX81Z or DX7 SysEx file"};
+    suite::MenuGuard<juce::TextButton> saveSyxBtn_{"SAVE .SYX", "Save the current voice as a SysEx file"};
 
     Tx81zFaceplate faceplate_;
 
     // Rack tool row (zero duplicated patch dropdown or PANIC).
     juce::Label statusPill_;
-    suite::MenuGuard<juce::TextButton> sysexOffBtn_{"SYSEX OFF"};
-    suite::MenuGuard<juce::TextButton> chordBtn_{"CHORD"};
-    suite::MenuGuard<juce::TextButton> diagBtn_{"DIAG"};
-    suite::MenuGuard<juce::TextButton> dacBtn_{"YM3012 DAC"};
-    suite::MenuGuard<juce::TextButton> rebootBtn_{"REBOOT"};
+    suite::MenuGuard<juce::TextButton> sysexOffBtn_{"SYSEX OFF", "The firmware ignores SysEx. Click to turn SysEx on"};
+    suite::MenuGuard<juce::TextButton> chordBtn_{"CHORD", "Play a test chord"};
+    suite::MenuGuard<juce::TextButton> diagBtn_{"DIAG", "Restart the firmware in its TEST 1 mode"};
+    suite::MenuGuard<juce::TextButton> dacBtn_{"YM3012 DAC", "Turn the YM3012 floating-point DAC stage on or off"};
+    suite::MenuGuard<juce::TextButton> rebootBtn_{"REBOOT", "Restart the firmware"};
     juce::Label volLbl_{{}, "VOLUME"};
     suite::MenuGuard<juce::Slider> volSlider_;
     juce::Label widthLbl_{{}, "WIDTH"};
     suite::MenuGuard<juce::Slider> widthSlider_;
-    suite::MenuGuard<juce::TextButton> refCardBtn_{"REF CARD"};
+    suite::MenuGuard<juce::TextButton> refCardBtn_{"REF CARD", "Show the reference card"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> widthAttach_;
 

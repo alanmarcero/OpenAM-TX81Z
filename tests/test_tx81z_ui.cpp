@@ -410,6 +410,41 @@ int main() {
         check(doubledOp == 0, "No parameter name repeats OP");
     }
 
+    // 20. With the ROM, a state saved after a program change plays at the same level when loaded.
+    if (std::filesystem::exists(romZip)) {
+        const auto noteDb = [](tx81z::OpenAMTX81ZProcessor& p) {
+            juce::MidiBuffer none;
+            for (int b = 0; b < 94; ++b)
+                renderPeak(p, none);
+            juce::AudioBuffer<float> block(2, 512);
+            double sumSq = 0.0;
+            for (int b = 0; b < 47; ++b) {
+                juce::MidiBuffer midi;
+                if (b == 0)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+                p.processBlock(block, midi);
+                for (int i = 0; i < block.getNumSamples(); ++i)
+                    sumSq += block.getSample(0, i) * block.getSample(0, i);
+            }
+            return 10.0 * std::log10(sumSq / (47.0 * block.getNumSamples()) + 1.0e-30);
+        };
+        juce::String msg;
+        tx81z::OpenAMTX81ZProcessor saved;
+        saved.prepareToPlay(48000.0, 512);
+        check(saved.loadRomFile(juce::File(romZip.string()), msg), "v1.6 ROM loads for the state reload check");
+        saved.setCurrentProgram(3);
+        const double savedDb = noteDb(saved);
+        juce::MemoryBlock romState;
+        saved.getStateInformation(romState);
+        tx81z::OpenAMTX81ZProcessor restored;
+        restored.prepareToPlay(48000.0, 512);
+        restored.loadRomFile(juce::File(romZip.string()), msg);
+        restored.setStateInformation(romState.getData(), static_cast<int>(romState.getSize()));
+        const double restoredDb = noteDb(restored);
+        std::printf("ROM state reload: note %.2f dB when saved, %.2f dB after loading\n", savedDb, restoredDb);
+        check(std::abs(restoredDb - savedDb) < 1.0, "A ROM state saved after a program change plays at the same level when loaded");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

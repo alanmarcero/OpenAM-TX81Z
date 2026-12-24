@@ -1549,6 +1549,9 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
         if (mb.fromBase64Encoding(sramB64) && mb.getSize() == TX81ZBoard::SRAM_SIZE) {
             const juce::SpinLock::ScopedLockType guard(engineLock_);
             board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+            // The image also holds the firmware's work RAM: boot again, as after a power cycle, so it resets that RAM.
+            board_.powerOn(DiagBoot::None);
+            board_.finishBootGreeting();
             board_.writeSram(0x756C, 0x01); // Ensure SysEx remains responsive after restore.
         }
     }

@@ -576,6 +576,63 @@ int main() {
         check(lost == 0, "A state saved 0.2 s after a burst of host parameter changes keeps every value");
     }
 
+    // 24. A 0 dBFS note with the slowest release (RR 0) through the Post-FX delay and reverb at their maximums ends
+    // within the tail.
+    {
+        const double tail = tx81z::OpenAMTX81ZProcessor().getTailLengthSeconds();
+        constexpr double sr = 48000.0;
+        constexpr int kBlock = 480;
+        // OP1 alone plays a fixed 120 Hz (FIX RANGE 0, CRS 7, FINE 8). Both delay taps hold whole cycles, so the echoes add in phase.
+        auto v = tx81z::makeInitVoice();
+        v.opEnableMask = 0x08;
+        v.vced[3 * 13 + 3] = 0;
+        v.vced[3 * 13 + 11] = 7;
+        v.aced[3 * 5 + 0] = 1;
+        v.aced[3 * 5 + 1] = 0;
+        v.aced[3 * 5 + 2] = 8;
+        tx81z::TX81ZStandaloneEngine eng;
+        eng.loadVoice(v, "INT", 0);
+        eng.noteOn(36, 127);
+        std::vector<float> l(4096), r(4096);
+        eng.processAudio(l.data(), r.data(), 4096, sr);
+        float peak = 0.0f;
+        for (size_t i = 2048; i < 4096; ++i)
+            peak = std::max({peak, std::abs(l[i]), std::abs(r[i])});
+        const float gain = 1.0f / peak;
+        suite::PostFxRack fx;
+        fx.prepare(sr);
+        suite::PostFxRack::Params fxp;
+        fxp.enabled = true;
+        fxp.delayOn = true;
+        fxp.delayDiv = 5; // A half note at 30 BPM clamps to the 1.9 s maximum.
+        fxp.delayFeedback = 0.88f;
+        fxp.delayDamp = 0.0f;
+        fxp.delayMix = 1.0f;
+        fxp.reverbOn = true;
+        fxp.reverbSize = 0.95f;
+        fxp.reverbDamp = 0.0f;
+        fxp.reverbMix = 1.0f;
+        const int noteOff = static_cast<int>(2.0 * sr);
+        const int total = static_cast<int>((2.0 + tail + 5.0) * sr);
+        int lastLoud = 0;
+        for (int start = 0; start < total; start += kBlock) {
+            if (start == noteOff)
+                eng.noteOff(36);
+            eng.processAudio(l.data(), r.data(), kBlock, sr);
+            for (int i = 0; i < kBlock; ++i) {
+                l[size_t(i)] *= gain;
+                r[size_t(i)] *= gain;
+            }
+            fx.process(l.data(), r.data(), kBlock, fxp, 30.0);
+            for (int i = 0; i < kBlock; ++i)
+                if (std::max(std::abs(l[size_t(i)]), std::abs(r[size_t(i)])) >= 1.0e-3f)
+                    lastLoud = start + i;
+        }
+        const double ring = (lastLoud - noteOff) / sr;
+        std::printf("Tail: output falls below -60 dBFS %.1f s after note-off; tail %.0f s\n", ring, tail);
+        check(ring < tail, "The slowest release through the Post-FX delay and reverb ends within the reported tail");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

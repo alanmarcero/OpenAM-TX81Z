@@ -19,6 +19,11 @@ constexpr uint8_t kOutToTlLow20[20] = {
     96,  94,  92,  90,  88,  86,  85,  84,  82,  81,
 };
 
+// Carriers by algorithm as wire-slot bits (bit 0 = OP4, 1 = OP2, 2 = OP3, 3 = OP1), and the TL that the v1.0 to v1.6
+// firmware adds to each carrier so that the carriers sum to the level of one: 6 dB for 2, 9.75 dB for 3, 12 dB for 4.
+constexpr uint8_t kCarrierSlots[8] = { 0x8, 0x8, 0x8, 0x8, 0xC, 0xE, 0xE, 0xF };
+constexpr uint8_t kCarrierTl[8] = { 0, 0, 0, 0, 8, 13, 13, 16 };
+
 // TX81Z OUT (0..99) -> OPZ TL (127..0, 0.75 dB/step) matching ROM B1:$9FA8/$9FD9.
 uint8_t outLevelToTl(uint8_t out0to99, uint8_t velocity, uint8_t kvs0to7) {
     const uint8_t out = std::min<uint8_t>(out0to99, 99);
@@ -168,8 +173,9 @@ void TX81ZStandaloneEngine::uploadChannelPatch(int ch, uint8_t velocity) {
         synth_.writeAddress(static_cast<uint8_t>(0x40 + slot));
         synth_.writeData(static_cast<uint8_t>(0x80u | (osw << 4) | fine));
 
+        const int carrierTl = ((kCarrierSlots[alg] >> op) & 1u) != 0 ? kCarrierTl[alg] : 0;
         synth_.writeAddress(static_cast<uint8_t>(0x60 + slot));
-        synth_.writeData(outLevelToTl(out, velocity, kvs));
+        synth_.writeData(static_cast<uint8_t>(std::min(outLevelToTl(out, velocity, kvs) + carrierTl, 127)));
 
         synth_.writeAddress(static_cast<uint8_t>(0x80 + slot));
         synth_.writeData(static_cast<uint8_t>((rs << 6) | (fix << 5) | ar));

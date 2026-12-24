@@ -8,6 +8,11 @@ The **MPL-2.0** source license in the repository root applies **only** to OpenAM
 
 ## File Inventory
 
+### Alan M Bank A (default startup bank)
+| File | Format | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| `Alan_M_TX81Z_Bank_A.syx` | 32-voice VMEM | 4,104 | `32c1645fc1f5e34b909499e4c507c8b704415fc28fb4944c99989771768aaadb` |
+
 ### TX81Z Factory Banks (extracted from `TX81Z-v1.6.bin`)
 | File | Format | Bytes | SHA-256 |
 | --- | --- | ---: | --- |

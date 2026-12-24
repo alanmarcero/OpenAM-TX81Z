@@ -73,18 +73,6 @@ public:
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
 private:
-    class MenuSlider final : public juce::Slider {
-    public:
-        std::function<void(juce::Rectangle<int>)> onContextMenu;
-        void mouseDown(const juce::MouseEvent& e) override {
-            if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onContextMenu) {
-                onContextMenu(localAreaToGlobal(getLocalBounds()));
-                return;
-            }
-            juce::Slider::mouseDown(e);
-        }
-    };
-
     class StageComponent final : public juce::Component {
     public:
         void paint(juce::Graphics& g) override;
@@ -109,25 +97,25 @@ private:
     Tx81zLookAndFeel laf_;
     StageComponent stage_;
     suite::SuiteToolbar toolbar_;
-    juce::TextButton dtToggleBtn_{"DT-81Z"};
-    juce::TextButton loadRomBtn_{"LOAD ROM"};
-    juce::TextButton importSyxBtn_{"IMPORT .SYX"};
-    juce::TextButton saveSyxBtn_{"SAVE .SYX"};
+    suite::MenuGuard<juce::TextButton> dtToggleBtn_{"DT-81Z"};
+    suite::MenuGuard<juce::TextButton> loadRomBtn_{"LOAD ROM"};
+    suite::MenuGuard<juce::TextButton> importSyxBtn_{"IMPORT .SYX"};
+    suite::MenuGuard<juce::TextButton> saveSyxBtn_{"SAVE .SYX"};
 
     Tx81zFaceplate faceplate_;
 
     // Rack tool row (zero duplicated patch dropdown or PANIC).
     juce::Label statusPill_;
-    juce::TextButton sysexOffBtn_{"SYSEX OFF"};
-    juce::TextButton chordBtn_{"CHORD"};
-    juce::TextButton diagBtn_{"DIAG"};
-    juce::TextButton dacBtn_{"YM3012 DAC"};
-    juce::TextButton rebootBtn_{"REBOOT"};
+    suite::MenuGuard<juce::TextButton> sysexOffBtn_{"SYSEX OFF"};
+    suite::MenuGuard<juce::TextButton> chordBtn_{"CHORD"};
+    suite::MenuGuard<juce::TextButton> diagBtn_{"DIAG"};
+    suite::MenuGuard<juce::TextButton> dacBtn_{"YM3012 DAC"};
+    suite::MenuGuard<juce::TextButton> rebootBtn_{"REBOOT"};
     juce::Label volLbl_{{}, "VOLUME"};
-    MenuSlider volSlider_;
+    suite::MenuGuard<juce::Slider> volSlider_;
     juce::Label widthLbl_{{}, "WIDTH"};
-    MenuSlider widthSlider_;
-    juce::TextButton refCardBtn_{"REF CARD"};
+    suite::MenuGuard<juce::Slider> widthSlider_;
+    suite::MenuGuard<juce::TextButton> refCardBtn_{"REF CARD"};
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> widthAttach_;
 

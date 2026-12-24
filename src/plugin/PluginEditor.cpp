@@ -174,7 +174,7 @@ OpenAMTX81ZEditor::OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor)
         sideBay_.setTab(SideBay::Tab::RefCard);
     };
 
-    auto setupSlider = [&](juce::Label& lbl, MenuSlider& s, const juce::String& id) {
+    auto setupSlider = [&](juce::Label& lbl, suite::MenuGuard<juce::Slider>& s, const juce::String& id) {
         lbl.setFont(fonts.semiCondBold(10.0f));
         lbl.setColour(juce::Label::textColourId, juce::Colour(0xffa4acb8));
         lbl.setJustificationType(juce::Justification::centredRight);

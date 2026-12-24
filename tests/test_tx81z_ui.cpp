@@ -644,6 +644,68 @@ int main() {
     // 25. The toolbar has no Drag WAV button, because this editor gives it nothing to render.
     check(findButtonByTitle(ed, "Drag WAV") == nullptr, "The toolbar has no Drag WAV button");
 
+    // The toolbar controls and the stage controls: the rack row and the DT-81Z toggle.
+    std::vector<juce::Component*> barAndRack;
+    for (auto* c : ed.stageComponent().getChildren()) {
+        if (dynamic_cast<suite::SuiteToolbar*>(c) == nullptr) {
+            barAndRack.push_back(c);
+            continue;
+        }
+        for (auto* t : c->getChildren())
+            barAndRack.push_back(t);
+    }
+
+    // 26. Right-click and Alt-click press no toolbar or rack button, and a right or Alt drag moves no slider.
+    {
+        const auto event = [](juce::Component& c, juce::Point<float> at, int mods, bool dragged) {
+            const auto t = juce::Time::getCurrentTime();
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(mods), 0.0f,
+                                    0.0f, 0.0f, 0.0f, 0.0f, &c, &c, t, c.getLocalBounds().getCentre().toFloat(), t, 1,
+                                    dragged);
+        };
+        const auto press = [&event](juce::Component& c, int mods, float dx) {
+            const auto at = c.getLocalBounds().getCentre().toFloat();
+            c.mouseDown(event(c, at, mods, false));
+            if (dx != 0.0f)
+                c.mouseDrag(event(c, at.translated(dx, 0.0f), mods, true));
+            c.mouseUp(event(c, at.translated(dx, 0.0f), mods, dx != 0.0f));
+            juce::PopupMenu::dismissAllActiveMenus();
+        };
+        const int right = juce::ModifierKeys::rightButtonModifier;
+        const int alt = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier;
+        int buttons = 0;
+        int fired = 0;
+        int sliders = 0;
+        int moved = 0;
+        for (auto* c : barAndRack) {
+            if (!c->isVisible())
+                continue;
+            if (auto* b = dynamic_cast<juce::Button*>(c)) {
+                ++buttons;
+                const auto action = b->onClick;
+                b->onClick = [&fired] { ++fired; };
+                press(*b, right, 0.0f);
+                press(*b, alt, 0.0f);
+                b->onClick = action;
+            }
+            if (auto* s = dynamic_cast<juce::Slider*>(c)) {
+                ++sliders;
+                press(*s, juce::ModifierKeys::leftButtonModifier, 4.0f);
+                const double value = s->getValue();
+                press(*s, right, -30.0f);
+                const double afterRight = s->getValue();
+                press(*s, alt, -30.0f);
+                std::printf("slider %d: %.2f, after a right drag %.2f, after an Alt drag %.2f\n", sliders, value, afterRight,
+                            s->getValue());
+                moved += (afterRight != value || s->getValue() != value) ? 1 : 0;
+            }
+        }
+        std::printf("right-click and Alt-click: %d presses from %d buttons, %d of %d sliders moved\n", fired, buttons,
+                    moved, sliders);
+        check(buttons > 0 && fired == 0, "Right-click and Alt-click press no toolbar or rack button");
+        check(sliders > 0 && moved == 0, "A right or Alt drag moves no toolbar or rack slider");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

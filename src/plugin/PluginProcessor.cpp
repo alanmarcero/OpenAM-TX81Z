@@ -1505,6 +1505,10 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
         if (tree.isValid()) {
             suppressingParamCb_.store(true, std::memory_order_relaxed);
             apvts_.replaceState(tree);
+            // replaceState skips a bool that rounds to the saved value, so a raw host value such as 0.6 stays.
+            for (auto* param : getParameters())
+                if (auto* boolParam = dynamic_cast<juce::AudioParameterBool*>(param))
+                    param->setValue(boolParam->get() ? 1.0f : 0.0f);
             midiCc_.restoreState(tree);
             suppressingParamCb_.store(false, std::memory_order_relaxed);
         }

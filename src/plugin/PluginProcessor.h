@@ -63,7 +63,8 @@ struct UiSnapshot {
 };
 
 class OpenAMTX81ZProcessor final : public juce::AudioProcessor,
-                                   private juce::AudioProcessorValueTreeState::Listener {
+                                   private juce::AudioProcessorValueTreeState::Listener,
+                                   private juce::Timer {
 public:
     OpenAMTX81ZProcessor();
     ~OpenAMTX81ZProcessor() override;
@@ -183,6 +184,7 @@ private:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     void parameterChanged(const juce::String& paramId, float newValue) override;
+    void timerCallback() override;
     void pushCmd(const UiCmd& cmd);
     void drainCmdsOnAudioThread(double sampleRate);
     void recordHeldNote(uint8_t note, bool isOn) noexcept;

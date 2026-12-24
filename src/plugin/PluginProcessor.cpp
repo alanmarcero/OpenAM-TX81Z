@@ -185,10 +185,12 @@ OpenAMTX81ZProcessor::OpenAMTX81ZProcessor()
     lastSyncedVoiceHash_ = hashVoice(cachedVoice_);
     undoMgr_.reset(capturePatchMemory());
     lastSession_.initialize();
+    startTimerHz(10);
 }
 
 OpenAMTX81ZProcessor::~OpenAMTX81ZProcessor() {
     lastSession_.shutdown();
+    stopTimer();
     for (auto* p : getParameters()) {
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*>(p))
             apvts_.removeParameterListener(rp->paramID, this);
@@ -758,6 +760,13 @@ void OpenAMTX81ZProcessor::publishAudioSnapshot(float peakL, float peakR, float 
     cachedLcd_ = useRom ? board_.lcd().snapshot() : standalone_.lcdSnapshot();
     cachedVoice_ = useRom ? board_.readVoiceEditBuffer() : standalone_.currentVoice();
     cachedEffects_ = useRom ? board_.readEffectSettings() : standalone_.currentEffects();
+}
+
+// Host automation and mapped CCs change the limiter mode on the audio thread.
+void OpenAMTX81ZProcessor::timerCallback() {
+    const int limMode = static_cast<int>(std::lround(MidiCcMapping::valueForEntry(ccLimiterMode_)));
+    setLatencySamples(suite::SafetyLimiter::latencyForMode(
+        suite::SafetyLimiter::effectiveMode(limMode, extSettings_.rt.zeroLatencyMode)));
 }
 
 void OpenAMTX81ZProcessor::parameterChanged(const juce::String& paramId, float newValue) {
@@ -1503,6 +1512,8 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
         extSettings_.fromXml(extXml);
         rtSettings_.publish(extSettings_.rt);
     }
+    // Hosts read the latency right after a state load.
+    timerCallback();
     if (const auto* abXml = root->getChildByName("OpenAMAbCompare"))
         abSlots_.fromXml(abXml);
 

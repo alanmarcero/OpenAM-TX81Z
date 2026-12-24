@@ -221,11 +221,14 @@ int main() {
     proc.midiCc().assignCc("alg", 74);
     proc.midiCc().setLocked("alg", true);
     proc.setDt81zExpanded(false);
+    proc.setLimiterMode(3);
     juce::MemoryBlock state;
     proc.getStateInformation(state);
 
     tx81z::OpenAMTX81ZProcessor proc2;
+    proc2.prepareToPlay(48000.0, 256);
     proc2.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    check(proc2.getLatencySamples() == 64, "State restore with Lookahead reports 64 samples latency");
     check(!proc2.isDt81zExpanded(), "State round-trip preserves DT-81Z collapsed state");
     check(proc2.midiCc().isLocked("alg"), "State round-trip preserves parameter lock");
     bool foundCc74 = false;

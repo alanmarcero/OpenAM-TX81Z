@@ -329,6 +329,19 @@ int main() {
     }
     sessionFile.deleteFile();
 
+    // 16. The LIM button is lit only while the limiter is on, after a click or a host change.
+    auto* limBtn = findButtonByTitle(ed, "Safety Limiter");
+    const auto darkColour = findButtonByTitle(ed, "Previous Patch")->findColour(juce::TextButton::buttonColourId);
+    while (limBtn->getButtonText() != "LIM:-")
+        limBtn->onClick();
+    check(limBtn->findColour(juce::TextButton::buttonColourId) == darkColour, "LIM button goes dark when a click turns the limiter off");
+    limBtn->onClick();
+    check(limBtn->findColour(juce::TextButton::buttonColourId) != darkColour, "LIM button lights when a click turns the limiter on");
+    proc.setLimiterMode(0);
+    ed.refreshFromProcessorNow();
+    check(limBtn->getButtonText() == "LIM:-" && limBtn->findColour(juce::TextButton::buttonColourId) == darkColour,
+          "LIM button goes dark when the host turns the limiter off");
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

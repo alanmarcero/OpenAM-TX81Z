@@ -3,6 +3,7 @@
 #include "hw/Tx81zPatch.h"
 #include "hw/Tx81zRom.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -36,7 +37,9 @@ int main() {
     const auto round78 = tx81z::unpackRom78Voice(packed78);
     check(round78.vced == init.vced && round78.aced == init.aced, "ROM 78-byte round-trip");
 
-    // Verify CRS table order at 49/50 (ROM B1:$9E18).
+    // Verify CRS table order at 43/44, 46/47 and 49/50 (ROM B1:$9E18).
+    check(tx81z::crsToDt2Mul(43) == 0x1A && tx81z::crsToDt2Mul(44) == 0x29, "CRS 43/44 ROM order");
+    check(tx81z::crsToDt2Mul(46) == 0x1B && tx81z::crsToDt2Mul(47) == 0x39, "CRS 46/47 ROM order");
     check(tx81z::crsToDt2Mul(49) == 0x1C && tx81z::crsToDt2Mul(50) == 0x2B, "CRS 49/50 ROM order");
 
     const std::string dumpDir = tx81z_test::findDumpDir();
@@ -71,6 +74,12 @@ int main() {
         check(tx81z::extractRomVoiceName(data.data(), 127) == "Efem Toms ", "D32 Efem Toms ");
         check(tx81z::extractRomPerfName(data.data(), 0) == "AcustcGuit", "PF01 AcustcGuit");
         check(tx81z::extractRomPerfName(data.data(), 23) == "Percolator", "PF24 Percolator");
+
+        // The ROM packs the CRS table as (mul << 2) | dt2, at an offset that differs per version.
+        uint8_t romCrs[64]{};
+        for (uint8_t crs = 0; crs < 64; ++crs)
+            romCrs[crs] = static_cast<uint8_t>(((tx81z::crsToDt2Mul(crs) & 0x0F) << 2) | (tx81z::crsToDt2Mul(crs) >> 4));
+        check(std::search(data.begin(), data.end(), std::begin(romCrs), std::end(romCrs)) != data.end(), "CRS table matches ROM");
 
         // Verify all 128 voices round-trip through 78-byte and 128-byte VMEM packing.
         std::vector<tx81z::VoicePatch> bank;

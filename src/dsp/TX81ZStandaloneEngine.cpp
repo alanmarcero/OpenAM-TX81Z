@@ -24,15 +24,25 @@ constexpr uint8_t kOutToTlLow20[20] = {
 constexpr uint8_t kCarrierSlots[8] = { 0x8, 0x8, 0x8, 0x8, 0xC, 0xE, 0xE, 0xF };
 constexpr uint8_t kCarrierTl[8] = { 0, 0, 0, 0, 8, 13, 13, 16 };
 
+// The TL that the v1.0 to v1.6 firmware adds for velocity, measured from its TL writes: KVS k (1 to 7) adds
+// 7 - k steps, plus k * kTlPerKvsStep[velocity] / 16 steps, rounded. KVS 0 adds none.
+constexpr uint8_t kTlPerKvsStep[128] = {
+    192, 192, 180, 174, 168, 162, 158, 152, 148, 144, 141, 138, 134, 130, 128, 125,
+    122, 119, 116, 114, 112, 109, 107, 104, 103, 101,  99,  96,  96,  93,  92,  90,
+     88,  86,  85,  83,  82,  80,  80,  78,  76,  75,  74,  72,  71,  70,  68,  67,
+     66,  64,  64,  64,  62,  60,  59,  58,  56,  56,  55,  54,  53,  52,  50,  48,
+     48,  48,  46,  45,  44,  43,  42,  40,  40,  39,  38,  37,  36,  35,  34,  32,
+     32,  32,  30,  29,  28,  27,  26,  26,  24,  24,  23,  22,  22,  21,  20,  19,
+     18,  18,  16,  16,  16,  16,  14,  14,  13,  12,  12,  11,  11,  10,   8,   8,
+      8,   7,   7,   6,   6,   5,   5,   4,   4,   3,   3,   2,   2,   0,   0,   0,
+};
+
 // TX81Z OUT (0..99) -> OPZ TL (127..0, 0.75 dB/step) matching ROM B1:$9FA8/$9FD9.
 uint8_t outLevelToTl(uint8_t out0to99, uint8_t velocity, uint8_t kvs0to7) {
     const uint8_t out = std::min<uint8_t>(out0to99, 99);
     int tl = (out < 20) ? static_cast<int>(kOutToTlLow20[out]) : (99 - static_cast<int>(out));
-    if (kvs0to7 > 0) {
-        const double velNorm = static_cast<double>(std::min<uint8_t>(velocity, 127)) / 127.0;
-        const double depth = static_cast<double>(kvs0to7) * 5.2;
-        tl += static_cast<int>(std::lround((1.0 - velNorm) * depth));
-    }
+    if (kvs0to7 > 0)
+        tl += 7 - kvs0to7 + ((kvs0to7 * kTlPerKvsStep[std::min<uint8_t>(velocity, 127)] + 8) >> 4);
     return static_cast<uint8_t>(std::clamp(tl, 0, 127));
 }
 

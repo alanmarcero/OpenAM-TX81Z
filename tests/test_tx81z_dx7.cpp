@@ -226,18 +226,18 @@ int main() {
     testFixedModeAndLfoAccuracy();
     // As with the ROM, 4 carriers in ALG 8 play at the level of 1 carrier in ALG 1.
     {
-        const auto rmsDb = [](uint8_t alg) {
+        const auto rmsDb = [](uint8_t alg, uint8_t kvs, uint8_t velocity) {
             auto v = tx81z::makeInitVoice();
             v.vced[52] = alg;
             v.vced[53] = 0;
             for (size_t d = 0; d < 52; d += 13) {
-                v.vced[d + 9] = 0;
+                v.vced[d + 9] = kvs;
                 v.vced[d + 10] = 90;
             }
             tx81z::TX81ZStandaloneEngine eng;
             eng.setAuthenticDac(false);
             eng.loadVoice(v, "INT", 0);
-            eng.noteOn(60, 127);
+            eng.noteOn(60, velocity);
             std::vector<float> l(24000, 0.0f), r(24000, 0.0f);
             eng.processAudio(l.data(), r.data(), 24000, 48000.0);
             double sumSq = 0.0;
@@ -245,10 +245,19 @@ int main() {
                 sumSq += static_cast<double>(l[i]) * l[i];
             return 10.0 * std::log10(sumSq / 12000.0 + 1.0e-30);
         };
-        const double alg1Db = rmsDb(0);
-        const double alg8Db = rmsDb(7);
+        const double alg1Db = rmsDb(0, 0, 127);
+        const double alg8Db = rmsDb(7, 0, 127);
         std::printf("  Standalone OUT 90 at velocity 127: ALG 1 %.2f dB, ALG 8 %.2f dB\n", alg1Db, alg8Db);
         check(std::fabs(alg8Db - alg1Db) < 1.5, "4 carriers play at the level of 1 carrier, as with the ROM");
+
+        // As with the ROM, velocity adds TL steps of 0.75 dB. Each case is {KVS, velocity, steps}.
+        const int velocityCases[3][3] = {{1, 127, 6}, {4, 64, 15}, {7, 32, 39}};
+        for (const auto& c : velocityCases) {
+            const double drop = alg8Db - rmsDb(7, static_cast<uint8_t>(c[0]), static_cast<uint8_t>(c[1]));
+            std::printf("  Standalone KVS %d at velocity %d: %.2f dB below KVS 0, firmware %.2f dB\n", c[0], c[1], drop,
+                        c[2] * 0.75);
+            check(std::fabs(drop - c[2] * 0.75) < 0.5, "Velocity attenuates as the firmware does");
+        }
     }
 
     const std::string dumpDir = tx81z_test::findDumpDir();

@@ -214,6 +214,14 @@ int main() {
         eng.applyParamChange(0x11, 52, 7);
         check(eng.currentVoice().algorithm() == 4 && eng.currentVoice().aced[3] == 2,
               "Standalone engine accepts 0x12/0x13 and ignores 0x11");
+        const uint8_t panDirection[8] = {0xF0, 0x43, 0x10, 0x10, 0x7C, 4, 1, 0xF7};
+        const uint8_t panSelect[8] = {0xF0, 0x43, 0x10, 0x10, 0x7C, 5, 2, 0xF7};
+        eng.handleMidiMessage(panDirection, sizeof(panDirection));
+        eng.handleMidiMessage(panSelect, sizeof(panSelect));
+        std::printf("  Standalone SysEx effect 4 = 1, 5 = 2: pan direction %d, pan select %d\n",
+                    eng.currentEffects().panDirection, eng.currentEffects().panSelect);
+        check(eng.currentEffects().panDirection == 1 && eng.currentEffects().panSelect == 2,
+              "Standalone engine reads SysEx effect parameter 4 as pan direction and 5 as pan select");
     }
     testFixedModeAndLfoAccuracy();
     // As with the ROM, 4 carriers in ALG 8 play at the level of 1 carrier in ALG 1.

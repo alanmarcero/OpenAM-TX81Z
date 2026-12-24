@@ -413,7 +413,9 @@ void TX81ZStandaloneEngine::handleMidiMessage(const uint8_t* data, size_t len) {
     if (status == 0xF0 && len >= 7 && data[1] == 0x43 && (data[2] & 0xF0) == 0x10) {
         const uint8_t group = data[3];
         if (group == 0x10 && len >= 8 && data[4] == 0x7C) {
-            applyEffectParamChange(data[5], data[6]);
+            // In TX81Z SysEx, effect parameter 4 is pan direction and 5 is pan select, the reverse of their EFEDS order.
+            const uint8_t param = data[5];
+            applyEffectParamChange((param == 4 || param == 5) ? static_cast<uint8_t>(param ^ 1u) : param, data[6]);
             return;
         }
         applyParamChange(group, data[4], data[5]);

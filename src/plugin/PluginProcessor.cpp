@@ -209,6 +209,9 @@ void OpenAMTX81ZProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         deferredMidi_.ensureSize(4096);
         postFx_.prepare(sampleRate_);
         limiter_.prepare(sampleRate_);
+        const auto dcCoeff = static_cast<float>(std::exp(-juce::MathConstants<double>::twoPi * 5.0 / sampleRate_));
+        dcL_ = {dcCoeff};
+        dcR_ = {dcCoeff};
         const int limMode = static_cast<int>(std::lround(MidiCcMapping::valueForEntry(ccLimiterMode_)));
         const auto eff = suite::SafetyLimiter::effectiveMode(limMode, extSettings_.rt.zeroLatencyMode);
         limiter_.setMode(eff);
@@ -686,8 +689,8 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         // Modest headroom gain matching reference OpenAM FM plugins (limiter prevents clipping).
         constexpr float kGain = 1.65f;
         for (int i = 0; i < n; ++i) {
-            const float l = sl[i] * kGain;
-            const float r = sr[i] * kGain;
+            const float l = dcL_.process(sl[i]) * kGain;
+            const float r = dcR_.process(sr[i]) * kGain;
             const float mid = 0.5f * (l + r);
             const float side = 0.5f * (l - r) * width;
             sl[i] = mid + side;

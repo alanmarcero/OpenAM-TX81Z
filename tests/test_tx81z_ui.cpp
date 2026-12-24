@@ -368,6 +368,32 @@ int main() {
     check(blocks512.getMagnitude(0, blocks512.getNumSamples()) > 0.01f && diff2048.getMagnitude(0, diff2048.getNumSamples()) == 0.0f,
           "A note at sample 1000 renders the same with 512 and 2048 sample blocks");
 
+    // 18. Program 31 has no DC offset at the output, as on the AC-coupled hardware output.
+    {
+        tx81z::OpenAMTX81ZProcessor p;
+        p.prepareToPlay(48000.0, 512);
+        p.setCurrentProgram(31);
+        juce::AudioBuffer<float> block(2, 512);
+        double sum = 0.0;
+        double sumSq = 0.0;
+        for (int b = 0; b < 94; ++b) {
+            juce::MidiBuffer midi;
+            if (b == 0)
+                midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+            p.processBlock(block, midi);
+            if (b < 47)
+                continue;
+            for (int i = 0; i < block.getNumSamples(); ++i) {
+                sum += block.getSample(0, i);
+                sumSq += block.getSample(0, i) * block.getSample(0, i);
+            }
+        }
+        const double count = 47.0 * block.getNumSamples();
+        const double dcRatio = std::abs(sum / count) / std::sqrt(sumSq / count);
+        std::printf("program 31 DC ratio %.4f\n", dcRatio);
+        check(dcRatio < 0.02, "Program 31 output has no DC offset");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

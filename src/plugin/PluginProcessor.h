@@ -217,6 +217,19 @@ private:
     suite::AbCompareSlots abSlots_;
     suite::PostFxRack postFx_;
     suite::SafetyLimiter limiter_;
+    // One-pole 5 Hz high-pass per channel, because the hardware output is AC coupled.
+    struct DcBlocker {
+        float coeff = 0.0f;
+        float lastIn = 0.0f;
+        float lastOut = 0.0f;
+        float process(float x) {
+            lastOut = x - lastIn + coeff * lastOut;
+            lastIn = x;
+            return lastOut;
+        }
+    };
+    DcBlocker dcL_;
+    DcBlocker dcR_;
 
     const MidiCcMapping::Entry* ccMasterVol_ = nullptr;
     const MidiCcMapping::Entry* ccStereoWidth_ = nullptr;

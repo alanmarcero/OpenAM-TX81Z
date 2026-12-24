@@ -292,6 +292,8 @@ int main() {
                                "Stereo Voice Spread:", "Voice Steal Priority:", "Mono Note Priority:", "Show Tooltips",
                                "Show Docked Bottom Hover Parameter Bar"})
         check(!settingsTexts.contains(unread), unread);
+    for (const char* noCallback : {"Save CC Profile", "Load CC Profile", "Save as Default Preferences"})
+        check(!settingsTexts.contains(noCallback), noCallback);
 
     // 12. Stuck notes, without a ROM and with the v1.6 ROM when the dump is present.
     checkStuckNotes({});

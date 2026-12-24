@@ -246,6 +246,10 @@ int main() {
     proc.midiCc().setLocked("alg", true);
     proc.setDt81zExpanded(false);
     proc.setLimiterMode(3);
+    auto* op1Shift = proc.apvts().getParameter("op1_egsft");
+    op1Shift->setValueNotifyingHost(op1Shift->convertTo0to1(2.0f));
+    juce::MidiBuffer noMidi;
+    renderPeak(proc, noMidi);
     juce::MemoryBlock state;
     proc.getStateInformation(state);
 
@@ -257,6 +261,8 @@ int main() {
     check(proc2.getLatencySamples() == 64, "State restore with Lookahead reports 64 samples latency");
     check(dac->getValue() == 1.0f, "State restore snaps a raw 0.6 YM3012 DAC value back to on");
     check(!proc2.isDt81zExpanded(), "State round-trip preserves DT-81Z collapsed state");
+    check(std::lround(proc2.apvts().getRawParameterValue("op1_egsft")->load()) == 2,
+          "State round-trip keeps OP1 EG SHIFT without the ROM");
     check(proc2.midiCc().isLocked("alg"), "State round-trip preserves parameter lock");
     bool foundCc74 = false;
     for (const auto& m : proc2.midiCc().allMappings(true)) {

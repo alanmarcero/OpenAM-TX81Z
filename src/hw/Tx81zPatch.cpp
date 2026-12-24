@@ -265,7 +265,7 @@ void clampVoicePatch(VoicePatch& v) {
         v.aced[a + 1] = clamp7(v.aced[a + 1], 7);
         v.aced[a + 2] = clamp7(v.aced[a + 2], 15);
         v.aced[a + 3] = clamp7(v.aced[a + 3], 7);
-        v.aced[a + 4] = (op == 3) ? 0 : clamp7(v.aced[a + 4], 3);
+        v.aced[a + 4] = clamp7(v.aced[a + 4], 3);
     }
     v.vced[52] = clamp7(v.vced[52], 7);
     v.vced[53] = clamp7(v.vced[53], 7);

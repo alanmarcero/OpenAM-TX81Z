@@ -149,6 +149,7 @@ public:
 
     UiSnapshot readUiSnapshot() const;
     juce::SpinLock& engineLockForTest() { return engineLock_; }
+    suite::LastSessionState& lastSessionForTest() { return lastSession_; }
     suite::HardwareRomInfo buildHardwareRomInfo(std::function<void()> onBrowse);
     bool isRomLoaded() const { return romLoaded_.load(std::memory_order_relaxed); }
     int currentBankIndex() const { return currentBankIdx_; }

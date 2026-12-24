@@ -318,6 +318,17 @@ int main() {
           "auvaltool, pluginval and vst3plugintesthost count as helper processes");
     check(!suite::LastSessionState::isPluginHelperProcessName("reaper"), "A DAW does not count as a helper process");
 
+    // 15. A state loaded while the editor is open is marked for the session autosave.
+    const auto sessionFile = juce::File::createTempFile(".bin");
+    {
+        tx81z::OpenAMTX81ZProcessor restored;
+        std::unique_ptr<juce::AudioProcessorEditor> restoredEditor(restored.createEditorIfNeeded());
+        restored.lastSessionForTest().enableForTesting(sessionFile);
+        restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        check(restored.lastSessionForTest().isDirty(), "A state loaded with the editor open is marked for the session autosave");
+    }
+    sessionFile.deleteFile();
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

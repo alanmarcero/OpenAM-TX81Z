@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <optional>
 
 namespace tx81z {
 namespace {
@@ -1488,7 +1489,7 @@ void OpenAMTX81ZProcessor::getStateInformation(juce::MemoryBlock& destData) {
 void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes) {
     if (lastSession_.shouldIgnoreIncomingState())
         return;
-    const auto suppress = lastSession_.suppressMarkingDirty();
+    std::optional<suite::LastSessionState::ScopedSuppression> suppress(lastSession_.suppressMarkingDirty());
     const auto root = getXmlFromBinary(data, sizeInBytes);
     if (root == nullptr || !root->hasTagName("OpenAMTX81ZPluginState"))
         return;
@@ -1532,6 +1533,8 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
         if (mb.fromBase64Encoding(editB64))
             applyPatchMemory(mb);
     }
+    suppress.reset();
+    lastSession_.onExternalStateRestored();
 }
 
 void OpenAMTX81ZProcessor::setSnapshotShowcase(const VoicePatch& v, uint8_t ledMask, uint8_t voiceMask,

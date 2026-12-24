@@ -82,9 +82,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAMTX81ZProcessor::create
                 ? ("OP" + juce::String(op) + " " + juce::String(def.readoutName))
                 : juce::String(def.readoutName);
             const int dv = static_cast<int>(getVoiceControlValue(init, initEff, def, op));
+            const auto valueText = [&def](int v) { return Dt81zPanel::formatControlValue(def, v, false); };
             params.push_back(std::make_unique<juce::AudioParameterInt>(
                 juce::ParameterID{id, 1}, label,
-                static_cast<int>(def.minVal), static_cast<int>(def.maxVal), dv));
+                static_cast<int>(def.minVal), static_cast<int>(def.maxVal), dv,
+                juce::AudioParameterIntAttributes()
+                    .withStringFromValueFunction([valueText](int v, int) { return valueText(v); })
+                    .withValueFromStringFunction([&def, valueText](const juce::String& text) {
+                        for (int v = def.minVal; v <= def.maxVal; ++v)
+                            if (valueText(v).equalsIgnoreCase(text.trim()))
+                                return v;
+                        return text.getIntValue();
+                    })));
         }
     }
     return {params.begin(), params.end()};

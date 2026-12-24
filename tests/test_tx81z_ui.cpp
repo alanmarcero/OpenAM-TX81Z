@@ -394,6 +394,22 @@ int main() {
         check(dcRatio < 0.02, "Program 31 output has no DC offset");
     }
 
+    // 19. Host parameters show the panel's display values and name each operator once.
+    {
+        tx81z::OpenAMTX81ZProcessor p;
+        auto* det = p.apvts().getParameter("op1_det");
+        auto* alg = p.apvts().getParameter("alg");
+        check(det->getName(64) == "OP1 DETUNE", "Per-operator names say OP once");
+        check(det->getText(det->convertTo0to1(0.0f), 16) == "-3" && det->getText(det->convertTo0to1(6.0f), 16) == "+3",
+              "Detune text is signed");
+        check(det->getValueForText("+3") == det->convertTo0to1(6.0f), "Detune text +3 maps back to its value");
+        check(alg->getText(alg->convertTo0to1(0.0f), 16) == "ALG 1", "Algorithm text counts from 1");
+        int doubledOp = 0;
+        for (auto* prm : p.getParameters())
+            doubledOp += prm->getName(64).contains(" OP ") ? 1 : 0;
+        check(doubledOp == 0, "No parameter name repeats OP");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

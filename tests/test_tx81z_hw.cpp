@@ -3,6 +3,7 @@
 #include "dsp/TX81ZStandaloneEngine.h"
 #include "hw/HD63B03XP.h"
 #include "hw/TX81ZBoard.h"
+#include "suite/SafetyLimiter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -277,11 +278,29 @@ void testOpzFixedFreqAndEgShift() {
           "TX81ZStandaloneEngine allocateVoice preserves ringing release tail when silent channels exist");
 }
 
+void testSafetyLimiterSoftClipKnee() {
+    suite::SafetyLimiter lim;
+    lim.prepare(48000.0);
+    std::vector<float> sine(4800);
+    for (size_t i = 0; i < sine.size(); ++i)
+        sine[i] = 0.5f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 1000.0 * static_cast<double>(i) / 48000.0));
+    auto quiet = sine;
+    lim.process(quiet.data(), nullptr, static_cast<int>(quiet.size()));
+    check(quiet == sine, "SoftClip passes a -6 dBFS sine unchanged");
+
+    std::vector<float> loud(sine.size());
+    std::transform(sine.begin(), sine.end(), loud.begin(), [](float x) { return 4.0f * x; });
+    lim.process(loud.data(), nullptr, static_cast<int>(loud.size()));
+    const auto loudPeak = std::accumulate(loud.begin(), loud.end(), 0.0f, [](float m, float x) { return std::max(m, std::fabs(x)); });
+    check(loudPeak <= 0.96605088f, "SoftClip keeps a +6 dBFS sine under the -0.3 dB ceiling");
+}
+
 } // namespace
 
 int main() {
     testCpuPrimitives();
     testOpzFixedFreqAndEgShift();
+    testSafetyLimiterSoftClipKnee();
 
     const auto rom = loadV16Rom();
     if (rom.empty()) {

@@ -65,6 +65,7 @@ private:
     bool isControlDivergent(const DtControlDef& def) const;
     int primarySelectedOp() const;
     std::vector<int> selectedOps() const;
+    std::vector<int> editableOps(const DtControlDef& def) const;
     void setParamWithGesture(const juce::String& id, int val, bool wrapGesture);
     void updateHoverReadout(int idx);
 

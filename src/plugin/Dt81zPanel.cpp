@@ -77,6 +77,14 @@ std::vector<int> Dt81zPanel::selectedOps() const {
     return ops;
 }
 
+std::vector<int> Dt81zPanel::editableOps(const DtControlDef& def) const {
+    auto ops = selectedOps();
+    // The owner's manual fixes OP1's EG SHIFT at off.
+    if (def.target == DtTarget::OpAced && def.paramIndex == 4)
+        ops.erase(std::remove(ops.begin(), ops.end(), 1), ops.end());
+    return ops;
+}
+
 int Dt81zPanel::primarySelectedOp() const {
     for (int i = 0; i < 4; ++i) {
         if ((opSelMask_ & (1 << i)) != 0)
@@ -470,6 +478,10 @@ void Dt81zPanel::paint(juce::Graphics& g) {
                 const float span = std::max(1.0f, static_cast<float>(d.maxVal - d.minVal));
                 const float norm = static_cast<float>(val - d.minVal) / span;
                 drawPot(fg, d.nx * w, d.ny * h, potR, norm, hov, div);
+                if (editableOps(d).empty()) {
+                    fg.setColour(juce::Colours::black.withAlpha(0.6f));
+                    fg.fillEllipse(d.nx * w - potR, d.ny * h - potR, potR * 2.0f, potR * 2.0f);
+                }
                 continue;
             }
             const bool isOn = (d.target == DtTarget::GlobalVced && d.paramIndex == 63) ? (val != 0) : (val != 0);
@@ -543,7 +555,7 @@ void Dt81zPanel::applyPotValue(size_t index, int value) {
     const int clamped = std::clamp(value, static_cast<int>(d.minVal), static_cast<int>(d.maxVal));
     const bool wrapping = activeGestureIds_.empty();
     if (isPerOpTarget(d.target)) {
-        for (int op : selectedOps())
+        for (int op : editableOps(d))
             setParamWithGesture(dtParamId(d, op), clamped, wrapping);
     }
     if (!isPerOpTarget(d.target))
@@ -556,10 +568,10 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
     if (index >= kDt81zControls.size())
         return;
     const auto& d = kDt81zControls[index];
-    if (d.idStem == nullptr || d.idStem[0] == '\0')
+    const auto ops = editableOps(d);
+    if (d.idStem == nullptr || d.idStem[0] == '\0' || ops.empty())
         return;
-    const int op = primarySelectedOp();
-    const juce::String id = dtParamId(d, op);
+    const juce::String id = dtParamId(d, ops.front());
     juce::PopupMenu menu;
     midiCc_.addLockMenuItem(menu, id, 1);
     juce::PopupMenu ccSub;
@@ -591,7 +603,7 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
             if (isPerOpTarget(d.target)) {
                 if (const auto* raw = safe->apvts_.getRawParameterValue(id)) {
                     const int v = static_cast<int>(std::lround(raw->load()));
-                    for (int opN : safe->selectedOps()) {
+                    for (int opN : safe->editableOps(d)) {
                         const juce::String other = dtParamId(d, opN);
                         if (other != id)
                             safe->setParamWithGesture(other, v, true);
@@ -680,6 +692,9 @@ void Dt81zPanel::mouseDown(const juce::MouseEvent& e) {
         return;
     }
 
+    if (isPerOpTarget(d.target) && editableOps(d).empty())
+        return;
+
     // Pot drag: begin 1:1 JUCE change gestures for every target parameter.
     if (cb_.onPushUndo) cb_.onPushUndo("dt_" + juce::String(d.idStem));
     dragIdx_ = idx;
@@ -687,7 +702,7 @@ void Dt81zPanel::mouseDown(const juce::MouseEvent& e) {
     dragStartVal_ = readControlValue(d, primarySelectedOp());
     activeGestureIds_.clear();
     if (isPerOpTarget(d.target)) {
-        for (int op : selectedOps())
+        for (int op : editableOps(d))
             activeGestureIds_.push_back(dtParamId(d, op));
     }
     if (!isPerOpTarget(d.target))

@@ -240,6 +240,14 @@ int main() {
     const int op3Ar = static_cast<int>(std::lround(proc.apvts().getRawParameterValue("op3_ar")->load()));
     check(op1Ar == 19 && op3Ar == 19, "Multi-op OP SEL broadcasts edit to OP1 and OP3");
     check(begins == ends && begins == 2, "Strict 1:1 automation gesture pairing");
+    size_t egsftIdx = 0;
+    for (size_t i = 0; i < tx81z::kDt81zControls.size(); ++i) {
+        if (std::string(tx81z::kDt81zControls[i].idStem) == "egsft") { egsftIdx = i; break; }
+    }
+    testPanel.applyPotValue(egsftIdx, 2);
+    const int op1Egsft = static_cast<int>(std::lround(proc.apvts().getRawParameterValue("op1_egsft")->load()));
+    const int op3Egsft = static_cast<int>(std::lround(proc.apvts().getRawParameterValue("op3_egsft")->load()));
+    check(op1Egsft == 0 && op3Egsft == 2, "EG SHIFT edits OP3 and leaves OP1 at off, as the owner's manual fixes it");
 
     // 7. State round-trip (APVTS + SRAM + CC map + locks + expanded state).
     proc.midiCc().assignCc("alg", 74);

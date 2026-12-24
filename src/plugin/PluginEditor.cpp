@@ -168,6 +168,7 @@ OpenAMTX81ZEditor::OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor)
             p->setValueNotifyingHost(p->getValue() >= 0.5f ? 0.0f : 1.0f);
         refreshFromProcessorNow();
     };
+    dacBtn_.onContextMenu = [this](juce::Rectangle<int> area) { showParamMenuFor("ym3012_dac", area); };
     rebootBtn_.onClick = [this]() { proc_.rebootHardware(DiagBoot::None); showStatusToast("REBOOTED"); refreshFromProcessorNow(); };
     refCardBtn_.onClick = [this]() {
         setDt81zExpanded(true);

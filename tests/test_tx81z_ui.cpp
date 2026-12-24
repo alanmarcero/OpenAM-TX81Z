@@ -669,7 +669,7 @@ int main() {
             if (dx != 0.0f)
                 c.mouseDrag(event(c, at.translated(dx, 0.0f), mods, true));
             c.mouseUp(event(c, at.translated(dx, 0.0f), mods, dx != 0.0f));
-            juce::PopupMenu::dismissAllActiveMenus();
+            return juce::PopupMenu::dismissAllActiveMenus();
         };
         const int right = juce::ModifierKeys::rightButtonModifier;
         const int alt = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier;
@@ -704,6 +704,16 @@ int main() {
                     moved, sliders);
         check(buttons > 0 && fired == 0, "Right-click and Alt-click press no toolbar or rack button");
         check(sliders > 0 && moved == 0, "A right or Alt drag moves no toolbar or rack slider");
+
+        // A right-click on YM3012 DAC opens its parameter menu and keeps the DAC setting.
+        auto* dac = proc.apvts().getParameter("ym3012_dac");
+        const float dacValue = dac->getValue();
+        juce::Button* dacButton = nullptr;
+        for (auto* c : barAndRack)
+            if (auto* b = dynamic_cast<juce::Button*>(c); b != nullptr && b->getButtonText() == "YM3012 DAC")
+                dacButton = b;
+        check(dacButton != nullptr && press(*dacButton, right, 0.0f) && dac->getValue() == dacValue,
+              "Right-click on YM3012 DAC opens its parameter menu and keeps the DAC setting");
     }
 
     std::printf("test_tx81z_ui: %d failures\n", gFails);

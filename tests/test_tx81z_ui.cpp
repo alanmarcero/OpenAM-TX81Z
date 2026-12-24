@@ -641,6 +641,9 @@ int main() {
         check(ring < tail, "The slowest release through the Post-FX delay and reverb ends within the reported tail");
     }
 
+    // 25. The toolbar has no Drag WAV button, because this editor gives it nothing to render.
+    check(findButtonByTitle(ed, "Drag WAV") == nullptr, "The toolbar has no Drag WAV button");
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

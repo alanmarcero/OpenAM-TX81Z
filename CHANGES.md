@@ -1,0 +1,27 @@
+# OpenAM-TX81Z changes
+
+## 1.0.3
+- CRS values 43, 44, 46 and 47 play the frequency ratios of the ROM table. Two pairs were swapped and played 1.5 and 3.6 cents off.
+- MIDI events play at their sample position in the host block. They played at the block start, up to one block early, and the output changed with the buffer size.
+- A 5 Hz high-pass takes out the DC offset that the half-sine and absolute-sine waveforms put on the output.
+- With the ROM, fast automation and parameter bursts reach the firmware, because the plugin paces the changes to the firmware's MIDI input. A burst of 102 changes lost 63 to 70 of them, and automation every 16 or 32 samples left the next note silent.
+- With the ROM, PAN MOD SOURCE and PAN DIRECTION reach the firmware as set. The two were swapped, and without the ROM incoming SysEx changes to them were swapped too.
+- With the ROM, a session saved after automation loads with sound. It loaded silent because the saved memory image also held the firmware's working memory; the firmware restarts after the load.
+- Without the ROM, voices with 2, 3 or 4 carriers play at the ROM's level. They played 8.8 to 12.1 dB louder (median over the factory banks).
+- Without the ROM, key velocity sensitivity (KVS) follows the firmware's table. Soft notes at KVS 7 were up to 36 dB too loud, and full-velocity notes at KVS 1 to 6 played up to 4.5 dB louder than with the ROM.
+- Without the ROM, a saved session keeps the OP1 EG SHIFT value. It loaded as off.
+- The DT-81Z EG SHIFT pot skips operator 1, which the hardware fixes at off (owner's manual p. 20), and greys when OP1 is the only selected operator.
+- Host parameter text shows panel values such as "+1 ST" and "ALG 7", and each operator parameter names its operator once ("OP1 DETUNE", not "OP1 OP DETUNE"). Parameter IDs and values are unchanged, so automation and saved sessions keep working.
+- The plugin reports a 233 s tail, which covers the slowest release through the Post-FX echoes (it reported 4 s), so offline bounces keep the whole tail.
+- A restored Lookahead limiter reports its latency, and the latency follows limiter automation and mapped CCs. It reported 0 samples after a session load.
+- The SoftClip safety limiter passes audio below 0.70 x the ceiling unchanged.
+- The LIM button colour follows the limiter mode after a click or a state load.
+- Switch parameters restore as fully on or off when a session loads.
+- A session or preset loaded with the editor open goes into the session autosave. It was saved only after the next edit.
+- The Standalone Rec WAV button records audio and the metronome clicks. Rec WAV saved a file with no audio, and the metronome was silent.
+- Standalone crash recovery reads the settings file the app writes.
+- pluginval, auval and the VST3 test host no longer write the last-session file.
+- Extended Settings hides the controls that the TX81Z does not read.
+- Extended Settings leaves out the CC profile, default preferences and tuning file buttons, which did nothing when clicked.
+- The Guide tab lists the file types that drag and drop imports (.syx, .zip, .bin and .rom) and the menu items that the editor has.
+- The presets README lists Alan_M_TX81Z_Bank_A.syx, the default bank.

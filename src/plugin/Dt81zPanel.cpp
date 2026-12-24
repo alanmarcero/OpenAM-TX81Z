@@ -145,6 +145,11 @@ juce::String Dt81zPanel::formatControlValue(const DtControlDef& def, int val, bo
     }
     if (def.target == DtTarget::GlobalEfeds && def.paramIndex == 5) return (val != 0) ? "II -> I" : "I -> II";
     if (def.target == DtTarget::OpAced && def.paramIndex == 3) return "W" + juce::String(val + 1);
+    if (def.target == DtTarget::OpAced && def.paramIndex == 4) {
+        static constexpr const char* kShift[4] = {"OFF", "48", "24", "12"};
+        return kShift[std::clamp(val, 0, 3)];
+    }
+    if (def.target == DtTarget::GlobalAced && def.paramIndex == 20 && val == 0) return "OFF";
     if (def.target == DtTarget::OpAced && def.paramIndex == 0) return (val != 0) ? "FIXED" : "RATIO";
     if (def.target == DtTarget::OpAced && def.paramIndex == 1) {
         return juce::String(255 << std::clamp(val, 0, 7)) + " Hz";

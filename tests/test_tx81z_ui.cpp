@@ -418,6 +418,13 @@ int main() {
               "Detune text is signed");
         check(det->getValueForText("+3") == det->convertTo0to1(6.0f), "Detune text +3 maps back to its value");
         check(alg->getText(alg->convertTo0to1(0.0f), 16) == "ALG 1", "Algorithm text counts from 1");
+        auto* shift = p.apvts().getParameter("op2_egsft");
+        auto* reverb = p.apvts().getParameter("reverb");
+        check(shift->getText(0.0f, 16) == "OFF" && shift->getText(shift->convertTo0to1(1.0f), 16) == "48"
+                  && shift->getText(1.0f, 16) == "12" && shift->getValueForText("24") == shift->convertTo0to1(2.0f),
+              "EG SHIFT text is OFF, 48, 24 or 12 (Owner's Manual p. 20)");
+        check(reverb->getText(0.0f, 16) == "OFF" && reverb->getText(1.0f, 16) == "7",
+              "REVERB RATE text is OFF or 1-7 (Owner's Manual p. 24)");
         int doubledOp = 0;
         for (auto* prm : p.getParameters())
             doubledOp += prm->getName(64).contains(" OP ") ? 1 : 0;

@@ -303,6 +303,14 @@ int main() {
     if (!std::filesystem::exists(romZip))
         std::printf("stuck notes: v1.6 ROM dump not found, ROM checks skipped\n");
 
+    // 13. Crash recovery reads the file that the Standalone app writes (src/suite/LowLatencyStandaloneApp.cpp).
+    juce::PropertiesFile::Options standaloneOptions;
+    standaloneOptions.applicationName = "OpenAM-TX81Z";
+    standaloneOptions.filenameSuffix = ".settings";
+    standaloneOptions.osxLibrarySubFolder = "Application Support";
+    check(suite::LastSessionState(proc, "OpenAM-TX81Z").standaloneSettingsFile() == standaloneOptions.getDefaultFile(),
+          "Crash recovery checks the Standalone app settings file");
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

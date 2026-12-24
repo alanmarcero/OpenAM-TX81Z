@@ -213,6 +213,16 @@ public:
             .getChildFile(fileName);
     }
 
+    // Uses the same PropertiesFile options as LowLatencyStandaloneApp.cpp.
+    juce::File standaloneSettingsFile() const
+    {
+        juce::PropertiesFile::Options options;
+        options.applicationName = pluginFolderName_;
+        options.filenameSuffix = ".settings";
+        options.osxLibrarySubFolder = "Application Support";
+        return options.getDefaultFile();
+    }
+
     // Isolated testing helper: enables persistence against a caller-supplied temp file
     // without ever touching the user's real AppData directory.
     void enableForTesting(const juce::File &file)
@@ -244,13 +254,6 @@ private:
     {
         const auto h = static_cast<uint64_t>(file.getFullPathName().hashCode64());
         return "OpenAMSuite_Session_" + juce::String::toHexString(static_cast<juce::int64>(h));
-    }
-
-    juce::File standaloneSettingsFile() const
-    {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile(pluginFolderName_)
-            .getChildFile(pluginFolderName_ + ".settings");
     }
 
     void attachListeners()

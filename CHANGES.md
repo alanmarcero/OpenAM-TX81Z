@@ -1,5 +1,8 @@
 # OpenAM-TX81Z changes
 
+## 1.0.5
+- Operator Release Rate covers 1 to 15, matching the hardware range (a 4-bit voice value of 0 plays as rate 1). Saved sessions clamp legacy 0 values to 1 and preserve CC mapping ranges, and the reported tail drops from 233 s to 139 s.
+
 ## 1.0.4
 - Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
 - Right-click and Alt-click on the rack-row buttons (DT-81Z, LOAD ROM, IMPORT .SYX, SAVE .SYX, SYSEX OFF, CHORD, DIAG, REBOOT and REF CARD) do nothing. Before, they ran the button.

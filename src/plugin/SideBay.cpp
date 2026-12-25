@@ -316,7 +316,7 @@ void SideBay::drawOperatorStrips(juce::Graphics& g, juce::Rectangle<float> box) 
         const float d1Y = 1.0f - (static_cast<float>(voice_.vced[vd + 4]) / 15.0f);
         const float d2Drop = (voice_.vced[vd + 2] > 0) ? std::min(1.0f - d1Y, static_cast<float>(voice_.vced[vd + 2]) / 40.0f) : 0.0f;
         const float susY = std::min(1.0f, d1Y + d2Drop);
-        const float rrEnd = std::clamp(0.76f + (15.0f - static_cast<float>(voice_.vced[vd + 3])) / 15.0f * 0.22f, 0.80f, 0.98f);
+        const float rrEnd = std::clamp(0.76f + (15.0f - static_cast<float>(std::max<uint8_t>(1u, voice_.vced[vd + 3]))) / 14.0f * 0.22f, 0.80f, 0.98f);
         juce::Path ep;
         ep.startNewSubPath(eg.getX() + 1.0f, eg.getBottom() - 2.0f);
         ep.lineTo(eg.getX() + 1.0f + arT * (eg.getWidth() - 2.0f), eg.getY() + 2.0f);

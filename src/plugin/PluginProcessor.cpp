@@ -1336,6 +1336,7 @@ void OpenAMTX81ZProcessor::applyPatchMemory(const juce::MemoryBlock& block) {
     std::memcpy(v.vced.data(), p, kVcedSize);
     std::memcpy(v.aced.data(), p + kVcedSize, kAcedSize);
     v.opEnableMask = p[kVcedSize + kAcedSize] & 0x0Fu;
+    clampVoicePatch(v);
     EffectSettings e = cachedEffects_;
     if (block.getSize() >= kVcedSize + kAcedSize + 1 + sizeof(EffectSettings))
         std::memcpy(&e, p + kVcedSize + kAcedSize + 1, sizeof(EffectSettings));
@@ -1478,7 +1479,7 @@ void OpenAMTX81ZProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts_.copyState();
     midiCc_.writeState(state);
     auto root = std::make_unique<juce::XmlElement>("OpenAMTX81ZPluginState");
-    root->setAttribute("version", 1);
+    root->setAttribute("version", 2);
     root->setAttribute("dt81zExpanded", dt81zExpanded_.load(std::memory_order_relaxed));
     root->setAttribute("keyboardVisible", keyboardVisible_.load(std::memory_order_relaxed));
     root->setAttribute("bankIdx", currentBankIdx_);
@@ -1510,6 +1511,7 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
     if (root == nullptr || !root->hasTagName("OpenAMTX81ZPluginState"))
         return;
 
+    const int stateVersion = root->getIntAttribute("version", 1);
     dt81zExpanded_.store(root->getBoolAttribute("dt81zExpanded", true), std::memory_order_relaxed);
     keyboardVisible_.store(root->getBoolAttribute("keyboardVisible", true), std::memory_order_relaxed);
     currentBankIdx_ = std::clamp(root->getIntAttribute("bankIdx", 0), 0, std::max(0, static_cast<int>(banks_.size()) - 1));
@@ -1517,8 +1519,34 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
     selectedOpMask_.store(root->getIntAttribute("opSelMask", 1) & 0x0F, std::memory_order_relaxed);
 
     if (const auto* apvXml = root->getChildByName(apvts_.state.getType())) {
-        const auto tree = juce::ValueTree::fromXml(*apvXml);
+        auto tree = juce::ValueTree::fromXml(*apvXml);
         if (tree.isValid()) {
+            if (stateVersion < 2) {
+                auto isOpRr = [](const juce::String& id) {
+                    return id == "op1_rr" || id == "op2_rr" || id == "op3_rr" || id == "op4_rr";
+                };
+                int ci = 0;
+                while (ci < tree.getNumChildren()) {
+                    auto ch = tree.getChild(ci);
+                    if (ch.hasType("PARAM") && isOpRr(ch.getProperty("id").toString()) && ch.hasProperty("value")) {
+                        const double v = std::clamp(static_cast<double>(ch.getProperty("value")), 1.0, 15.0);
+                        ch.setProperty("value", v, nullptr);
+                    }
+                    ++ci;
+                }
+                auto mappings = tree.getChildWithName("MidiCcMappings");
+                int mi = 0;
+                while (mappings.isValid() && mi < mappings.getNumChildren()) {
+                    auto m = mappings.getChild(mi);
+                    if (m.hasType("Mapping") && isOpRr(m.getProperty("id").toString())) {
+                        const double mn = std::clamp((15.0 * static_cast<double>(m.getProperty("min", 0.0)) - 1.0) / 14.0, 0.0, 1.0);
+                        const double mx = std::clamp((15.0 * static_cast<double>(m.getProperty("max", 1.0)) - 1.0) / 14.0, 0.0, 1.0);
+                        m.setProperty("min", mn, nullptr);
+                        m.setProperty("max", mx, nullptr);
+                    }
+                    ++mi;
+                }
+            }
             suppressingParamCb_.store(true, std::memory_order_relaxed);
             apvts_.replaceState(tree);
             // replaceState skips a bool that rounds to the saved value, so a raw host value such as 0.6 stays.
@@ -1542,6 +1570,15 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
     if (sramB64.isNotEmpty() && romLoaded_.load(std::memory_order_relaxed)) {
         juce::MemoryBlock mb;
         if (mb.fromBase64Encoding(sramB64) && mb.getSize() == TX81ZBoard::SRAM_SIZE) {
+            if (stateVersion < 2) {
+                auto* bytes = static_cast<uint8_t*>(mb.getData());
+                size_t wire = 0;
+                while (wire < 4u) {
+                    const size_t off = (0x6A67u - 0x6000u) + wire * 13u + 3u;
+                    bytes[off] = std::clamp<uint8_t>(bytes[off], 1u, 15u);
+                    ++wire;
+                }
+            }
             const juce::SpinLock::ScopedLockType guard(engineLock_);
             board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
             // The image also holds the firmware's work RAM: boot again, as after a power cycle, so it resets that RAM.

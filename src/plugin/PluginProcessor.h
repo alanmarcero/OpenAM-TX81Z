@@ -83,8 +83,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    // RR 0 falls 60 dB in 141 s (640 EG steps, 1 per 4096 x 3 samples at 55930 Hz) + 92 s Post-FX delay ring to -60 dB.
-    double getTailLengthSeconds() const override { return 233.0; }
+    // RR 1 falls 60 dB in 47 s (640 EG steps at rate 3, 55930 Hz) + 92 s Post-FX delay ring to -60 dB.
+    double getTailLengthSeconds() const override { return 139.0; }
 
     int getNumPrograms() override;
     int getCurrentProgram() override { return currentProgram_; }

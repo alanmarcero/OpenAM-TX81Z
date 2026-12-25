@@ -118,7 +118,7 @@ constexpr std::array<DtControlDef, kDt81zPotCount + kDt81zSwitchCount> kDt81zCon
     {DtControlKind::Pot,    DtTarget::OpVced,       1, 0,  31, kDtCol[2],  kDtRow[3], "d1r",        "DECAY1",     "RATE",  "DECAY 1 RATE"},
     {DtControlKind::Pot,    DtTarget::OpVced,       2, 0,  31, kDtCol[3],  kDtRow[3], "d2r",        "DECAY2",     "RATE",  "DECAY 2 RATE"},
     {DtControlKind::Pot,    DtTarget::OpVced,       4, 0,  15, kDtCol[4],  kDtRow[3], "d1l",        "DECAY1",     "LEVEL", "DECAY 1 LEVEL"},
-    {DtControlKind::Pot,    DtTarget::OpVced,       3, 0,  15, kDtCol[5],  kDtRow[3], "rr",         "RELEASE",    "RATE",  "RELEASE RATE"},
+    {DtControlKind::Pot,    DtTarget::OpVced,       3, 1,  15, kDtCol[5],  kDtRow[3], "rr",         "RELEASE",    "RATE",  "RELEASE RATE"},
     {DtControlKind::Pot,    DtTarget::OpVced,       7, 0,   7, kDtCol[6],  kDtRow[3], "ebs",        "EG",         "BIAS",  "EG BIAS SENS"},
     {DtControlKind::Pot,    DtTarget::OpAced,       4, 0,   3, kDtCol[7],  kDtRow[3], "egsft",      "EG",         "SHIFT", "EG SHIFT"},
     {DtControlKind::Pot,    DtTarget::OpVced,       9, 0,   7, kDtCol[8],  kDtRow[3], "kvs",        "KEY",        "VEL",   "KEY VELOCITY"},

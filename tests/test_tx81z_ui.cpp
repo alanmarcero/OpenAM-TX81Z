@@ -591,7 +591,7 @@ int main() {
         check(lost == 0, "A state saved 0.2 s after a burst of host parameter changes keeps every value");
     }
 
-    // 24. A 0 dBFS note with the slowest release (RR 0) through the Post-FX delay and reverb at their maximums ends
+    // 24. A 0 dBFS note with the slowest release (RR 1) through the Post-FX delay and reverb at their maximums ends
     // within the tail.
     {
         const double tail = tx81z::OpenAMTX81ZProcessor().getTailLengthSeconds();
@@ -600,7 +600,7 @@ int main() {
         // OP1 alone plays a fixed 120 Hz (FIX RANGE 0, CRS 7, FINE 8). Both delay taps hold whole cycles, so the echoes add in phase.
         auto v = tx81z::makeInitVoice();
         v.opEnableMask = 0x08;
-        v.vced[3 * 13 + 3] = 0;
+        v.vced[3 * 13 + 3] = 1;
         v.vced[3 * 13 + 11] = 7;
         v.aced[3 * 5 + 0] = 1;
         v.aced[3 * 5 + 1] = 0;
@@ -744,6 +744,53 @@ int main() {
             std::printf("no hover text: %s\n", b != nullptr ? b->getButtonText().toRawUTF8() : "slider");
         }
         check(noTip == 0, "Each toolbar and rack control has hover text");
+    }
+
+    // 29. TX81Z-c11: Operator Release Rate (RR) spans 1..15 and v1.0.4 state migrates 0 -> 1 while preserving 1..15.
+    {
+        auto* rr1 = dynamic_cast<juce::RangedAudioParameter*>(proc.apvts().getParameter("op1_rr"));
+        check(rr1 != nullptr && std::lround(rr1->getNormalisableRange().start) == 1
+                  && std::lround(rr1->getNormalisableRange().end) == 15,
+              "Operator RR parameter spans 1..15");
+
+        proc.midiCc().setLocked("op2_rr", true);
+        proc.midiCc().setLocked("op4_rr", true);
+        juce::MemoryBlock curMb;
+        proc.getStateInformation(curMb);
+        auto v1Xml = juce::AudioProcessor::getXmlFromBinary(curMb.getData(), static_cast<int>(curMb.getSize()));
+        if (v1Xml != nullptr) {
+            v1Xml->setAttribute("version", 1);
+            juce::MemoryBlock epMb;
+            if (epMb.fromBase64Encoding(v1Xml->getStringAttribute("editPatch"))
+                && epMb.getSize() >= tx81z::kVcedSize) {
+                auto* vced = static_cast<uint8_t*>(epMb.getData());
+                vced[static_cast<size_t>(tx81z::opNumToWireSlot(1) * 13 + 3)] = 7u;
+                vced[static_cast<size_t>(tx81z::opNumToWireSlot(3) * 13 + 3)] = 0u;
+                v1Xml->setAttribute("editPatch", epMb.toBase64Encoding());
+            }
+            if (auto* apvXml = v1Xml->getChildByName(proc.apvts().state.getType())) {
+                int ci = 0;
+                while (ci < apvXml->getNumChildElements()) {
+                    auto* ch = apvXml->getChildElement(ci);
+                    if (ch->hasTagName("PARAM") && ch->getStringAttribute("id") == "op2_rr")
+                        ch->setAttribute("value", 7.0);
+                    if (ch->hasTagName("PARAM") && ch->getStringAttribute("id") == "op4_rr")
+                        ch->setAttribute("value", 0.0);
+                    ++ci;
+                }
+            }
+            juce::MemoryBlock v1Mb;
+            juce::AudioProcessor::copyXmlToBinary(*v1Xml, v1Mb);
+            tx81z::OpenAMTX81ZProcessor migrated;
+            migrated.setStateInformation(v1Mb.getData(), static_cast<int>(v1Mb.getSize()));
+            check(std::lround(migrated.apvts().getRawParameterValue("op1_rr")->load()) == 7
+                      && std::lround(migrated.apvts().getRawParameterValue("op2_rr")->load()) == 7
+                      && std::lround(migrated.apvts().getRawParameterValue("op3_rr")->load()) == 1
+                      && std::lround(migrated.apvts().getRawParameterValue("op4_rr")->load()) == 1,
+                  "Legacy v1.0.4 state preserves RR 7 and clamps RR 0 to 1 across editPatch and APVTS");
+        }
+        proc.midiCc().setLocked("op2_rr", false);
+        proc.midiCc().setLocked("op4_rr", false);
     }
 
     std::printf("test_tx81z_ui: %d failures\n", gFails);

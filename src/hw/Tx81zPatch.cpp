@@ -250,7 +250,7 @@ void clampVoicePatch(VoicePatch& v) {
         v.vced[d + 0] = clamp7(v.vced[d + 0], 31);
         v.vced[d + 1] = clamp7(v.vced[d + 1], 31);
         v.vced[d + 2] = clamp7(v.vced[d + 2], 31);
-        v.vced[d + 3] = clamp7(v.vced[d + 3], 15);
+        v.vced[d + 3] = std::clamp<uint8_t>(v.vced[d + 3], 1u, 15u);
         v.vced[d + 4] = clamp7(v.vced[d + 4], 15);
         v.vced[d + 5] = clamp7(v.vced[d + 5], 99);
         v.vced[d + 6] = clamp7(v.vced[d + 6], 3);

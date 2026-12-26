@@ -114,6 +114,7 @@ public:
     void sendDtParamSysex(uint8_t group, uint8_t param, uint8_t value, bool isEffect = false);
     void uiPanic();
     void triggerTestChord();
+    void stopTestChord();
 
     // Non-RT hardware, ROM, and bank actions.
     bool autoDiscoverAndLoadRom();
@@ -173,7 +174,8 @@ private:
         ParamChange,
         EffectChange,
         Panic,
-        Chord
+        Chord,
+        StopChord
     };
 
     struct UiCmd {

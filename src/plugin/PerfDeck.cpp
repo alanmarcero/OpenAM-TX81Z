@@ -267,7 +267,7 @@ void PerfDeck::paint(juce::Graphics& g) {
 }
 
 void PerfDeck::mouseDown(const juce::MouseEvent& e) {
-    if (e.mods.isPopupMenu() || e.mods.isRightButtonDown() || e.mods.isMiddleButtonDown())
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isRightButtonDown() || e.mods.isMiddleButtonDown())
         return;
     if (pitchRect_.expanded(8.0f).contains(e.position)) {
         dragMode_ = DragMode::Pitch;
@@ -316,6 +316,8 @@ void PerfDeck::mouseDrag(const juce::MouseEvent& e) {
         if (note != mouseNote_) {
             if (mouseNote_ >= 0 && cb_.onNote)
                 cb_.onNote(mouseNote_, false, 0);
+            if (note < 0 && cb_.onAftertouch)
+                cb_.onAftertouch(0);
             mouseNote_ = note;
             mouseNoteStartY_ = e.position.y;
             if (mouseNote_ >= 0 && cb_.onNote)
@@ -330,7 +332,9 @@ void PerfDeck::mouseDrag(const juce::MouseEvent& e) {
     }
 }
 
-void PerfDeck::mouseUp(const juce::MouseEvent&) {
+void PerfDeck::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     if (dragMode_ == DragMode::Pitch) {
         // Spring-return pitch wheel snaps back to center (8192).
         pitch14_ = 8192;

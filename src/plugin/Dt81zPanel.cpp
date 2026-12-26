@@ -542,6 +542,7 @@ void Dt81zPanel::paint(juce::Graphics& g) {
 void Dt81zPanel::setParamWithGesture(const juce::String& id, int val, bool wrapGesture) {
     if (id.isEmpty())
         return;
+    midiCc_.clearOverride(id);
     auto* p = apvts_.getParameter(id);
     if (p == nullptr)
         return;
@@ -590,6 +591,11 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
     std::vector<float> vals;
     midiCc_.addValueMenuItems(valSub, id, vals, 20000);
     menu.addSubMenu("Value", valSub);
+    menu.addSeparator();
+    menu.addItem(2, "Reset to Default");
+    menu.addItem(3, "Enter Value...");
+    menu.addItem(4, "Copy Value");
+    menu.addItem(5, "Paste Value", midiCc_.hasCopiedValue());
 
     const auto screenArea = localAreaToGlobal(controlBoundsLocal(index).toNearestInt());
     if (cb_.onMenuOpened)
@@ -604,11 +610,24 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
                 safe->repaint();
                 return;
             }
+            if (selection == 3) {
+                safe->midiCc_.promptDirectValueEntry(id, *safe);
+                return;
+            }
+            if (selection == 4) {
+                safe->midiCc_.copyParamValue(id);
+                return;
+            }
             if (safe->midiCc_.applyMenuItem(id, selection, 10000)) {
                 safe->repaint();
                 return;
             }
-            safe->midiCc_.applyValueMenuItem(id, selection, menuVals, 20000);
+            if (selection == 2)
+                safe->midiCc_.resetParamToDefault(id);
+            if (selection == 5)
+                safe->midiCc_.pasteParamValue(id);
+            if (selection != 2 && selection != 5)
+                safe->midiCc_.applyValueMenuItem(id, selection, menuVals, 20000);
             if (isPerOpTarget(d.target)) {
                 if (const auto* raw = safe->apvts_.getRawParameterValue(id)) {
                     const int v = static_cast<int>(std::lround(raw->load()));
@@ -742,7 +761,9 @@ void Dt81zPanel::mouseDrag(const juce::MouseEvent& e) {
     applyPotValue(static_cast<size_t>(dragIdx_), dragStartVal_ + static_cast<int>(std::lround(delta)));
 }
 
-void Dt81zPanel::mouseUp(const juce::MouseEvent&) {
+void Dt81zPanel::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     const bool hadDrag = (dragIdx_ >= 0) || !activeGestureIds_.empty();
     endActiveGestures();
     if (hadDrag)

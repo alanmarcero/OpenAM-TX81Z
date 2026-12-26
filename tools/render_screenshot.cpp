@@ -41,10 +41,10 @@ int main(int argc, char** argv) {
 
     // Load C15 LatelyBass for iconic preview snapshot.
     const auto romEnv = juce::SystemStats::getEnvironmentVariable("OPENAM_TX81Z_ROM_PATH", {});
-    const auto cwd = juce::File::getCurrentWorkingDirectory();
     const juce::File romZip = romEnv.isNotEmpty()
         ? juce::File(romEnv)
-        : cwd.getSiblingFile("synthesizer-dumps").getChildFile("Synthesizers/Yamaha/yamaha_tx81z_v1.6.zip");
+        : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+              .getChildFile("OpenAM-TX81Z/ROMs/TX81Z-v1.6.bin");
     if (romZip.existsAsFile()) {
         juce::String msg;
         proc.loadRomFile(romZip, msg);
@@ -101,6 +101,19 @@ int main(int argc, char** argv) {
     savePng(renderComponent(ed, 1440, ed.currentLogicalHeight(), 1.0f), outDir.getChildFile("refcard.png"));
     ed.sideBay().setTab(tx81z::SideBay::Tab::Perform);
     savePng(renderComponent(ed, 1440, ed.currentLogicalHeight(), 1.0f), outDir.getChildFile("perform.png"));
+
+    // 7. fixed_hz.png (OP1 in FIXED frequency mode showing exact Hz readout in SideBay VOICE card & hover banner).
+    ed.sideBay().setTab(tx81z::SideBay::Tab::Voice);
+    proc.setSelectedOpMask(0x01);
+    auto vFix = v;
+    vFix.aced[3 * 5 + 0] = 1; // OP1 FIX = ON
+    vFix.aced[3 * 5 + 1] = 2; // FIX RANGE = 2 (~1 kHz band)
+    vFix.aced[3 * 5 + 2] = 4; // FINE = 4
+    vFix.vced[3 * 13 + 11] = 16; // CRS = 16
+    proc.setSnapshotShowcase(vFix, 0x04, 0x01, 8192, 0, {60}, true);
+    ed.refreshFromProcessorNow();
+    ed.sideBay().setHoverReadout("OP1 FREQ COARSE", tx81z::Dt81zPanel::formatControlValue(tx81z::kDt81zControls[43], 16, true, 4, 2));
+    savePng(renderComponent(ed, 1440, ed.currentLogicalHeight(), 1.0f), outDir.getChildFile("fixed_hz.png"));
 
     std::printf("Rendered screenshots to %s\n", outDir.getFullPathName().toRawUTF8());
     return 0;

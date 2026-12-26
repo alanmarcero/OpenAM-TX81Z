@@ -56,15 +56,16 @@ public:
     using Widget::Widget;
 
     std::function<void(juce::Rectangle<int>)> onContextMenu;
+    std::function<void()> onDoubleClickReset;
 
     void mouseDown(const juce::MouseEvent &e) override
     {
-        opensMenu_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        opensMenu_ = e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown();
         if (!opensMenu_) {
             Widget::mouseDown(e);
             return;
         }
-        if (onContextMenu)
+        if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onContextMenu)
             onContextMenu(this->localAreaToGlobal(this->getLocalBounds()));
     }
     void mouseDrag(const juce::MouseEvent &e) override
@@ -74,13 +75,20 @@ public:
     }
     void mouseUp(const juce::MouseEvent &e) override
     {
+        if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()) {
+            opensMenu_ = false;
+            return;
+        }
         if (!std::exchange(opensMenu_, false))
             Widget::mouseUp(e);
     }
     void mouseDoubleClick(const juce::MouseEvent &e) override
     {
-        if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
-            Widget::mouseDoubleClick(e);
+        if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+            return;
+        if (onDoubleClickReset)
+            onDoubleClickReset();
+        Widget::mouseDoubleClick(e);
     }
 
 private:
@@ -390,7 +398,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(40));
+        abCopyBtn_.setBounds(r.removeFromLeft(42));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities

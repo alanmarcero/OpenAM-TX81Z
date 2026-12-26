@@ -188,6 +188,7 @@ OpenAMTX81ZEditor::OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor)
         s.setColour(juce::Slider::backgroundColourId, juce::Colour(0xff0b0c0f));
         s.setColour(juce::Slider::thumbColourId, juce::Colour(0xffe8eaee));
         s.onContextMenu = [this, id](juce::Rectangle<int> area) { showParamMenuFor(id, area); };
+        s.onDoubleClickReset = [this, id]() { proc_.midiCc().clearOverride(id); };
         stage_.addAndMakeVisible(s);
     };
     setupSlider(volLbl_, volSlider_, "master_vol");
@@ -217,6 +218,7 @@ OpenAMTX81ZEditor::~OpenAMTX81ZEditor() {
     stopTimer();
     juce::PopupMenu::dismissAllActiveMenus();
     releaseAllPerformanceInputs();
+    proc_.stopTestChord();
     setLookAndFeel(nullptr);
 }
 
@@ -265,6 +267,10 @@ void OpenAMTX81ZEditor::setDt81zExpanded(bool expanded) {
 void OpenAMTX81ZEditor::setKeyboardVisible(bool visible) {
     if (kbVisible_ == visible)
         return;
+    if (!visible) {
+        releaseAllPerformanceInputs();
+        proc_.stopTestChord();
+    }
     kbVisible_ = visible;
     proc_.setKeyboardVisible(visible);
     perfDeck_.setVisible(visible);
@@ -465,25 +471,7 @@ void OpenAMTX81ZEditor::refreshFromProcessorNow() {
 }
 
 void OpenAMTX81ZEditor::showParamMenuFor(const juce::String& paramId, juce::Rectangle<int> screenArea) {
-    juce::PopupMenu menu;
-    proc_.midiCc().addLockMenuItem(menu, paramId, 1);
-    juce::PopupMenu ccSub;
-    proc_.midiCc().addMenuItems(ccSub, paramId, 10000);
-    menu.addSubMenu("CC Assignment", ccSub);
-    juce::PopupMenu valSub;
-    std::vector<float> vals;
-    proc_.midiCc().addValueMenuItems(valSub, paramId, vals, 20000);
-    menu.addSubMenu("Value", valSub);
-    juce::Component::SafePointer<OpenAMTX81ZEditor> safe(this);
-    menu.showMenuAsync(
-        juce::PopupMenu::Options().withTargetScreenArea(screenArea).withDeletionCheck(*this),
-        [safe, paramId, vals = std::move(vals)](int sel) {
-            if (safe == nullptr || sel == 0)
-                return;
-            if (safe->proc_.midiCc().applyLockMenuItem(paramId, sel, 1)) return;
-            if (safe->proc_.midiCc().applyMenuItem(paramId, sel, 10000)) return;
-            safe->proc_.midiCc().applyValueMenuItem(paramId, sel, vals, 20000);
-        });
+    proc_.midiCc().showMenu(paramId, *this, screenArea);
 }
 
 void OpenAMTX81ZEditor::releaseAllPerformanceInputs() {
@@ -498,8 +486,14 @@ void OpenAMTX81ZEditor::releaseAllPerformanceInputs() {
 
 void OpenAMTX81ZEditor::syncQwertyKeys(const std::function<bool(int)>& isKeyDownFn,
                                        juce::ModifierKeys mods, bool forceEnable) {
+    const bool overlayOpen = (browser_ != nullptr && browser_->isVisible())
+                          || (settings_ != nullptr && settings_->isVisible());
+    const bool textOrModalActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
     const bool enabled = forceEnable || proc_.extendedSettings().qwertyCaptureEnabled;
-    const bool blocked = !enabled || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown();
+    const bool blocked = !enabled || (!forceEnable && (overlayOpen || textOrModalActive))
+                      || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown();
     for (size_t i = 0; i < kQwertyMap.size(); ++i) {
         const bool want = !blocked && isKeyDownFn && isKeyDownFn(kQwertyMap[i].keyCode);
         if (want == qwertyHeld_[i])
@@ -514,16 +508,21 @@ void OpenAMTX81ZEditor::focusLost(FocusChangeType) {
 }
 
 bool OpenAMTX81ZEditor::keyPressed(const juce::KeyPress& key) {
+    if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0)
+        return false;
     const bool overlayOpen = (browser_ != nullptr && browser_->isVisible())
                           || (settings_ != nullptr && settings_->isVisible());
+    const bool textInputActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key == juce::KeyPress::escapeKey) {
         if (browser_ != nullptr && browser_->isVisible()) { toggleBrowserOverlay(false); return true; }
         if (settings_ != nullptr && settings_->isVisible()) { toggleSettingsOverlay(false); return true; }
+        proc_.stopTestChord();
         proc_.uiPanic();
         releaseAllPerformanceInputs();
         return true;
     }
-    if (overlayOpen)
+    if (overlayOpen || textInputActive)
         return false;
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
         if (key.getModifiers().isShiftDown()) proc_.performRedo();
@@ -536,8 +535,6 @@ bool OpenAMTX81ZEditor::keyPressed(const juce::KeyPress& key) {
 }
 
 bool OpenAMTX81ZEditor::keyStateChanged(bool) {
-    if ((browser_ != nullptr && browser_->isVisible()) || (settings_ != nullptr && settings_->isVisible()))
-        return false;
     syncQwertyKeys([](int kc) { return juce::KeyPress::isKeyCurrentlyDown(kc); },
                    juce::ModifierKeys::getCurrentModifiersRealtime(), false);
     return false;
@@ -545,14 +542,17 @@ bool OpenAMTX81ZEditor::keyStateChanged(bool) {
 
 void OpenAMTX81ZEditor::toggleBrowserOverlay(bool show) {
     if (!show) {
+        proc_.stopTestChord();
         if (browser_ != nullptr) browser_->setVisible(false);
         return;
     }
+    releaseAllPerformanceInputs();
     if (settings_ != nullptr) settings_->setVisible(false);
     if (browser_ == nullptr) {
         suite::PatchBrowserComponent::Callbacks cb;
         cb.onLoadPatch = [this](const suite::PatchRecord& r) { proc_.loadPatchRecord(r); refreshFromProcessorNow(); };
         cb.onAutoAudition = [this]() { proc_.triggerTestChord(); };
+        cb.onStopAudition = [this]() { proc_.stopTestChord(); };
         cb.onSavePatch = [this](const juce::String& n, const juce::String& c) { proc_.saveUserPatch(n, c); };
         cb.onSavePatchAs = cb.onSavePatch;
         cb.onInitPatch = [this]() { proc_.initCurrentVoice(); refreshFromProcessorNow(); };
@@ -576,6 +576,8 @@ void OpenAMTX81ZEditor::toggleSettingsOverlay(bool show) {
         if (settings_ != nullptr) settings_->setVisible(false);
         return;
     }
+    releaseAllPerformanceInputs();
+    proc_.stopTestChord();
     if (browser_ != nullptr) browser_->setVisible(false);
     suite::ExtendedSettingsDialog::Callbacks cb;
     cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) {

@@ -61,14 +61,49 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAMTX81ZProcessor::create
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"master_vol", 1}, "Master Volume",
-        juce::NormalisableRange<float>(-36.0f, 6.0f, 0.1f), 0.0f));
+        juce::NormalisableRange<float>(-36.0f, 6.0f, 0.1f), 0.0f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                return (v > 0.05f ? "+" : "") + juce::String(v, 1) + " dB";
+            })
+            .withValueFromStringFunction([](const juce::String& s) {
+                const auto t = s.trim();
+                if (t.equalsIgnoreCase("-inf") || t.equalsIgnoreCase("mute"))
+                    return -36.0f;
+                return std::clamp(t.upToFirstOccurrenceOf("d", false, true).trim().getFloatValue(), -36.0f, 6.0f);
+            })));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"stereo_width", 1}, "Stereo Width",
-        juce::NormalisableRange<float>(0.0f, 2.0f, 0.01f), 1.0f));
+        juce::NormalisableRange<float>(0.0f, 2.0f, 0.01f), 1.0f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                return juce::String(static_cast<int>(std::lround(v * 100.0f))) + "%";
+            })
+            .withValueFromStringFunction([](const juce::String& s) {
+                const auto t = s.trim();
+                const bool hasPct = t.endsWithChar('%');
+                const float v = t.trimCharactersAtEnd("% ").getFloatValue();
+                if (!hasPct && t.containsChar('.') && std::fabs(v) <= 2.0f)
+                    return std::clamp(v, 0.0f, 2.0f);
+                return std::clamp(v * 0.01f, 0.0f, 2.0f);
+            })));
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{"ym3012_dac", 1}, "YM3012 DAC", true));
     params.push_back(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID{"limiter_mode", 1}, "Safety Limiter", 0, 3, 1));
+        juce::ParameterID{"limiter_mode", 1}, "Safety Limiter", 0, 3, 1,
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) {
+                static constexpr const char* kModes[4] = {"Off", "Soft Clip", "Brickwall", "Lookahead"};
+                return juce::String(kModes[std::clamp(v, 0, 3)]);
+            })
+            .withValueFromStringFunction([](const juce::String& s) {
+                const auto t = s.trim();
+                if (t.equalsIgnoreCase("Off")) return 0;
+                if (t.startsWithIgnoreCase("Soft")) return 1;
+                if (t.startsWithIgnoreCase("Brick")) return 2;
+                if (t.startsWithIgnoreCase("Look")) return 3;
+                return std::clamp(t.getIntValue(), 0, 3);
+            })));
 
     const VoicePatch init = makeInitVoice();
     const EffectSettings initEff;
@@ -332,6 +367,12 @@ void OpenAMTX81ZProcessor::triggerTestChord() {
     pushCmd(c);
 }
 
+void OpenAMTX81ZProcessor::stopTestChord() {
+    UiCmd c;
+    c.type = CmdType::StopChord;
+    pushCmd(c);
+}
+
 void OpenAMTX81ZProcessor::recordHeldNote(uint8_t note, bool isOn) noexcept {
     if (note < 64) {
         const uint64_t bit = 1ull << note;
@@ -464,6 +505,16 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
                 if (!useRom) standalone_.noteOn(n, 96);
             }
             chordReleaseSamples_.store(static_cast<int>(sampleRate * 0.9), std::memory_order_relaxed);
+            return;
+        }
+        if (c.type == CmdType::StopChord) {
+            if (chordReleaseSamples_.exchange(0, std::memory_order_relaxed) <= 0)
+                return;
+            for (uint8_t n : chordNotes_) {
+                recordHeldNote(n, false);
+                if (useRom) board_.sendMidiNoteOff(ch, n);
+                if (!useRom) standalone_.noteOff(n);
+            }
         }
     };
     for (int i = 0; i < scope.blockSize1; ++i)

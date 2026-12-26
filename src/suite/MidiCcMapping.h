@@ -200,9 +200,12 @@ public:
 
     void clearOverride(juce::StringRef id) noexcept
     {
-        if (auto *entry = find(id))
-            entry->clearOverride();
+        auto *entry = find(id);
+        if (entry != nullptr && entry->clearOverride())
+            revision_.fetch_add(1, std::memory_order_relaxed);
     }
+
+    bool hasCopiedValue() const noexcept { return hasCopiedNorm_; }
 
     void clearPerformance() noexcept
     {
@@ -733,11 +736,17 @@ public:
                 clearOverride();
         }
 
-        void clearOverride() noexcept
+        bool clearOverride() noexcept
         {
             auto previous = binding.load();
-            while (std::isfinite(previous.value)
-                   && !binding.compare_exchange_weak(previous, {previous.cc, kUnsetValue})) {}
+            bool cleared = false;
+            while (std::isfinite(previous.value)) {
+                if (binding.compare_exchange_weak(previous, {previous.cc, kUnsetValue})) {
+                    cleared = true;
+                    break;
+                }
+            }
+            return cleared;
         }
 
         float effectiveValue() const noexcept
@@ -757,7 +766,8 @@ private:
 
     void setNormalizedParam(Entry &entry, float norm01)
     {
-        entry.clearOverride();
+        if (entry.clearOverride())
+            revision_.fetch_add(1, std::memory_order_relaxed);
         entry.parameter.beginChangeGesture();
         entry.parameter.setValueNotifyingHost(std::clamp(norm01, 0.0f, 1.0f));
         entry.parameter.endChangeGesture();

@@ -638,7 +638,9 @@ void Tx81zFaceplate::mouseDown(const juce::MouseEvent& e) {
     repaint();
 }
 
-void Tx81zFaceplate::mouseUp(const juce::MouseEvent&) {
+void Tx81zFaceplate::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     if (pressedIdx_ < 0)
         return;
     const uint32_t bit = 1u << static_cast<uint32_t>(pressedIdx_);

@@ -916,6 +916,64 @@ int main() {
         ed.setDt81zExpanded(true);
     }
 
+    // 32. Wave 2: All parameters round-trip getText <-> getValueForText & bare "0", CC overrides clear on reset at default,
+    //     PerfDeck resets aftertouch on off-keybed drag and ignores secondary right-button mouseUp, and overlays release held QWERTY notes.
+    {
+        for (auto* baseParam : proc.getParameters()) {
+            auto* rp = dynamic_cast<juce::RangedAudioParameter*>(baseParam);
+            if (rp == nullptr) continue;
+            for (const float step : {0.0f, 0.5f, 1.0f}) {
+                const auto txt = rp->getText(step, 64).trim();
+                const float parsed = rp->getValueForText(txt);
+                const bool ok = std::isfinite(parsed)
+                             && rp->getText(std::clamp(parsed, 0.0f, 1.0f), 64).trim() == txt;
+                if (!ok)
+                    std::fprintf(stderr, "round-trip mismatch on %s: step=%.2f txt='%s' parsed=%.4f\n",
+                                 rp->paramID.toRawUTF8(), step, txt.toRawUTF8(), parsed);
+                check(ok, "Parameter text round-trip succeeds");
+            }
+            check(std::isfinite(rp->getValueForText("0")), "Parameter parses bare '0'");
+        }
+        auto* mv = dynamic_cast<juce::RangedAudioParameter*>(proc.apvts().getParameter("master_vol"));
+        check(mv != nullptr && std::abs(mv->convertFrom0to1(mv->getValueForText("0"))) < 0.05f,
+              "Bare '0' on master_vol sets 0.0 dB rather than -36 dB");
+
+        // CC override reset when host parameter is already at default (0.0 dB).
+        if (mv != nullptr)
+            mv->setValueNotifyingHost(mv->getDefaultValue());
+        proc.midiCc().assignCc("master_vol", 7);
+        proc.midiCc().applyCc(7, 0);
+        check(proc.midiCc().valueFor("master_vol") < -30.0f, "CC7=0 overrides master_vol to -36 dB");
+        proc.midiCc().resetParamToDefault("master_vol");
+        check(std::abs(proc.midiCc().valueFor("master_vol")) < 0.05f,
+              "resetParamToDefault clears CC override even when host value is already at 0.0 dB");
+        proc.midiCc().assignCc("master_vol", -1);
+
+        // PerfDeck off-keybed drag resets aftertouch to 0 and secondary right-button mouseUp keeps left key held.
+        int lastAt = -1;
+        int noteOffs = 0;
+        tx81z::PerfDeck deck(tx81z::PerfDeck::Callbacks{
+            [&](int, bool isOn, int) { if (!isOn) ++noteOffs; },
+            {}, {},
+            [&](int at) { lastAt = at; }
+        });
+        deck.setBounds(0, 0, 1440, 148);
+        auto src = juce::Desktop::getInstance().getMainMouseSource();
+        auto mk = [&](juce::Point<float> pt, juce::ModifierKeys m, bool dragged) {
+            const auto t = juce::Time::getCurrentTime();
+            return juce::MouseEvent(src, pt, m, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &deck, &deck, t, pt, t, 1, dragged);
+        };
+        const juce::Point<float> keyStart(300.0f, 60.0f);
+        deck.mouseDown(mk(keyStart, juce::ModifierKeys::leftButtonModifier, false));
+        deck.mouseDrag(mk(keyStart.translated(0.0f, 30.0f), juce::ModifierKeys::leftButtonModifier, true));
+        check(lastAt > 20, "Dragging downward on held key sends positive channel aftertouch");
+        deck.mouseUp(mk(keyStart.translated(0.0f, 30.0f), juce::ModifierKeys::rightButtonModifier, false));
+        check(noteOffs == 0, "Secondary right-button mouseUp does not release held left-button key");
+        deck.mouseDrag(mk({-20.0f, -20.0f}, juce::ModifierKeys::leftButtonModifier, true));
+        check(noteOffs == 1 && lastAt == 0, "Off-keybed glissando drag sends Note-Off and resets aftertouch to 0");
+        deck.mouseUp(mk({-20.0f, -20.0f}, juce::ModifierKeys::leftButtonModifier, false));
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

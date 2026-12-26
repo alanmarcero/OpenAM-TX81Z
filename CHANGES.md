@@ -1,5 +1,10 @@
 # OpenAM-TX81Z changes
 
+## 1.0.6
+- Displayed OPZ fixed-frequency operator coarse/fine readouts in actual `Hz` on `Dt81zPanel`, `SideBay`, and `HoverInfoBar`, refreshing live when `FIX`, `FINE`, or `RNG` changes.
+- Extended right-click and Alt-click `MenuGuard` protection across Patch Browser and Extended Settings controls, scaled compact-rack overlays cleanly, and widened the `A>B` button.
+- Direct value entry parses formatted dB, percentage, Hz, and cents text (`0` on Master Volume sets `0.0 dB`), and resetting to default clears active MIDI CC overrides.
+
 ## 1.0.5
 - Operator Release Rate covers 1 to 15, matching the hardware range (a 4-bit voice value of 0 plays as rate 1). Saved sessions clamp legacy 0 values to 1 and preserve CC mapping ranges, and the reported tail drops from 233 s to 139 s.
 

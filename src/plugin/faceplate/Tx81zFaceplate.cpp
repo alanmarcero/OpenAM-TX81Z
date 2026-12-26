@@ -577,7 +577,14 @@ void Tx81zFaceplate::mouseMove(const juce::MouseEvent& e) {
         if (cb_.onHoverText) {
             if (idx >= 0) {
                 const auto& b = buttons_[static_cast<size_t>(idx)];
-                cb_.onHoverText("TX81Z: " + juce::String(b.line1) + " " + juce::String(b.line2) + " (right-click to latch)");
+                juce::String name = (juce::String(b.line1) + " " + juce::String(b.line2)).trim();
+                if (name.isEmpty()) {
+                    if (b.sw == PanelSwitch::ParamLeft) name = "PARAMETER <";
+                    if (b.sw == PanelSwitch::ParamRight) name = "PARAMETER >";
+                    if (b.sw == PanelSwitch::MasterVolLeft) name = "MASTER VOLUME <";
+                    if (b.sw == PanelSwitch::MasterVolRight) name = "MASTER VOLUME >";
+                }
+                cb_.onHoverText("TX81Z: " + name + " (right-click to latch)");
                 return;
             }
             cb_.onHoverText({});
@@ -597,7 +604,7 @@ void Tx81zFaceplate::mouseExit(const juce::MouseEvent&) {
 void Tx81zFaceplate::mouseDown(const juce::MouseEvent& e) {
     const float lx = e.position.x * (static_cast<float>(kLogicalW) / static_cast<float>(std::max(1, getWidth())));
     const float ly = e.position.y * (static_cast<float>(kLogicalH) / static_cast<float>(std::max(1, getHeight())));
-    if (!e.mods.isPopupMenu() && !e.mods.isRightButtonDown() && !e.mods.isMiddleButtonDown()) {
+    if (!e.mods.isPopupMenu() && !e.mods.isAltDown() && !e.mods.isRightButtonDown() && !e.mods.isMiddleButtonDown()) {
         if (kPowerRect.contains(lx, ly)) {
             if (cb_.onPowerToggle)
                 cb_.onPowerToggle();

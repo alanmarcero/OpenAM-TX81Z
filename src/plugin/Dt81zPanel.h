@@ -43,7 +43,8 @@ public:
     void applyPotValue(size_t index, int value);
     void openContextMenuForControl(size_t index);
     bool hasValidSoftwareCache() const noexcept { return chassisCache_.isValid(); }
-    static juce::String formatControlValue(const DtControlDef& def, int val, bool fixedMode);
+    static juce::String formatControlValue(const DtControlDef& def, int val, bool fixedMode,
+                                           uint8_t fine0to15 = 0, uint8_t fixRange0to7 = 0);
 
     void paint(juce::Graphics& g) override;
     void mouseMove(const juce::MouseEvent& e) override;

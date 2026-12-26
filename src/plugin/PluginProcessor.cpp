@@ -89,10 +89,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAMTX81ZProcessor::create
                 juce::AudioParameterIntAttributes()
                     .withStringFromValueFunction([valueText](int v, int) { return valueText(v); })
                     .withValueFromStringFunction([&def, valueText](const juce::String& text) {
+                        const auto t = text.trim();
                         for (int v = def.minVal; v <= def.maxVal; ++v)
-                            if (valueText(v).equalsIgnoreCase(text.trim()))
+                            if (valueText(v).equalsIgnoreCase(t))
                                 return v;
-                        return text.getIntValue();
+                        if ((def.target == DtTarget::GlobalVced && def.paramIndex == 62)
+                            || (def.target == DtTarget::GlobalEfeds && def.paramIndex == 1))
+                            return std::clamp(t.getIntValue() + 24, static_cast<int>(def.minVal), static_cast<int>(def.maxVal));
+                        if (def.target == DtTarget::OpVced && def.paramIndex == 12)
+                            return std::clamp(t.getIntValue() + 3, static_cast<int>(def.minVal), static_cast<int>(def.maxVal));
+                        if ((def.target == DtTarget::GlobalVced && def.paramIndex == 52)
+                            || (def.target == DtTarget::OpAced && def.paramIndex == 3))
+                            return std::clamp(t.getIntValue() - 1, static_cast<int>(def.minVal), static_cast<int>(def.maxVal));
+                        return std::clamp(t.getIntValue(), static_cast<int>(def.minVal), static_cast<int>(def.maxVal));
                     })));
         }
     }

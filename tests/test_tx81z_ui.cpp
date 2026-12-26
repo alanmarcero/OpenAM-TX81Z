@@ -793,6 +793,129 @@ int main() {
         proc.midiCc().setLocked("op4_rr", false);
     }
 
+    // 30. TX81Z-c12: In FIXED frequency mode, DT-81Z CRS readout displays actual Hz instead of "FIX n".
+    {
+        size_t crsIdx = 0;
+        for (size_t i = 0; i < tx81z::kDt81zControls.size(); ++i) {
+            if (std::string(tx81z::kDt81zControls[i].idStem) == "crs") { crsIdx = i; break; }
+        }
+        const auto& crsDef = tx81z::kDt81zControls[crsIdx];
+        check(tx81z::Dt81zPanel::formatControlValue(crsDef, 7, true, 8, 0) == "120 Hz",
+              "DT-81Z CRS in FIXED mode (FIX RANGE 0, CRS 7, FINE 8) formats as 120 Hz");
+        check(tx81z::Dt81zPanel::formatControlValue(crsDef, 0, true, 0, 0) == "8 Hz",
+              "DT-81Z CRS in FIXED mode (FIX RANGE 0, CRS 0, FINE 0) formats as 8 Hz");
+
+        juce::String hoverLbl, hoverVal;
+        tx81z::Dt81zPanel hzPanel(proc.apvts(), proc.midiCc(), tx81z::Dt81zPanel::Callbacks{
+            {}, {},
+            [&](const juce::String& l, const juce::String& v) { hoverLbl = l; hoverVal = v; },
+            {}, {}, {}
+        });
+        hzPanel.setSize(897, 526);
+        hzPanel.setSelectedOpMask(0x01);
+        auto* op1Fix = proc.apvts().getParameter("op1_fix");
+        auto* op1FixRg = proc.apvts().getParameter("op1_fixrg");
+        auto* op1Fine = proc.apvts().getParameter("op1_fine");
+        op1Fix->setValueNotifyingHost(op1Fix->convertTo0to1(1.0f));
+        op1FixRg->setValueNotifyingHost(op1FixRg->convertTo0to1(0.0f));
+        op1Fine->setValueNotifyingHost(op1Fine->convertTo0to1(8.0f));
+        hzPanel.applyPotValue(crsIdx, 7);
+        check(hoverLbl == "OP1 FREQ COARSE" && hoverVal == "120 Hz",
+              "Hovering/editing DT-81Z CRS in FIXED mode reports live Hz frequency");
+        op1Fix->setValueNotifyingHost(op1Fix->convertTo0to1(0.0f));
+        op1Fine->setValueNotifyingHost(op1Fine->convertTo0to1(0.0f));
+    }
+
+    // 31. TX81Z-c13 & ATC1-c11: PatchBrowserComponent & ExtendedSettingsDialog ignore right-click/Alt-click;
+    //     compact overlays stay unclipped; direct value entry parses human text cleanly.
+    {
+        check(proc.midiCc().setParamFromText("trps", "0")
+                  && std::lround(proc.apvts().getRawParameterValue("trps")->load()) == 24,
+              "setParamFromText(trps, 0) sets +0 ST (24), not -24 ST (0)");
+        check(proc.midiCc().setParamFromText("op1_det", "0")
+                  && std::lround(proc.apvts().getRawParameterValue("op1_det")->load()) == 3,
+              "setParamFromText(op1_det, 0) sets +0 (3), not -3 (0)");
+        check(proc.midiCc().setParamFromText("master_vol", "0")
+                  && std::fabs(proc.apvts().getRawParameterValue("master_vol")->load()) < 0.01f,
+              "setParamFromText(master_vol, 0) sets 0.0 dB");
+
+        const auto clickComp = [](juce::Component& c, int mods) {
+            const auto at = c.getLocalBounds().getCentre().toFloat();
+            const auto t = juce::Time::getCurrentTime();
+            const juce::MouseEvent ev(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(mods),
+                                      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, t, at, t, 1, false);
+            c.mouseDown(ev);
+            c.mouseUp(ev);
+            juce::PopupMenu::dismissAllActiveMenus();
+        };
+        const int right = juce::ModifierKeys::rightButtonModifier;
+        const int alt = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier;
+
+        auto collectButtons = [](auto& self, juce::Component& root, std::vector<juce::Button*>& out) -> void {
+            if (auto* b = dynamic_cast<juce::Button*>(&root))
+                out.push_back(b);
+            if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&root)) {
+                for (int i = 0; i < tabs->getNumTabs(); ++i)
+                    if (auto* page = tabs->getTabContentComponent(i))
+                        self(self, *page, out);
+            }
+            for (auto* ch : root.getChildren())
+                self(self, *ch, out);
+        };
+
+        ed.setDt81zExpanded(false);
+        ed.setKeyboardVisible(false);
+        findButtonByTitle(ed, "Patch Browser")->onClick();
+        suite::PatchBrowserComponent* pb = nullptr;
+        for (auto* ch : ed.stageComponent().getChildren())
+            if (auto* p = dynamic_cast<suite::PatchBrowserComponent*>(ch); p != nullptr && p->isVisible())
+                pb = p;
+        check(pb != nullptr, "Patch Browser opens in compact mode");
+        if (pb != nullptr) {
+            const auto shown = ed.stageComponent().getLocalArea(pb, pb->getLocalBounds());
+            check(ed.stageComponent().getLocalBounds().withTrimmedTop(tx81z::OpenAMTX81ZEditor::kToolbarH).contains(shown),
+                  "Compact Patch Browser fits below toolbar without clipping");
+            std::vector<juce::Button*> pbBtns;
+            collectButtons(collectButtons, *pb, pbBtns);
+            int pbFired = 0;
+            for (auto* b : pbBtns) {
+                const auto saved = b->onClick;
+                b->onClick = [&pbFired] { ++pbFired; };
+                clickComp(*b, right);
+                clickComp(*b, alt);
+                b->onClick = saved;
+            }
+            check(pbBtns.size() >= 35 && pbFired == 0,
+                  "PatchBrowserComponent ignores right-click and Alt-click across all buttons");
+        }
+
+        findButtonByTitle(ed, "Settings")->onClick();
+        suite::ExtendedSettingsDialog* sd = nullptr;
+        for (auto* ch : ed.stageComponent().getChildren())
+            if (auto* s = dynamic_cast<suite::ExtendedSettingsDialog*>(ch); s != nullptr && s->isVisible())
+                sd = s;
+        check(sd != nullptr, "ExtendedSettingsDialog opens in compact mode");
+        if (sd != nullptr) {
+            const auto shown = ed.stageComponent().getLocalArea(sd, sd->getLocalBounds());
+            check(ed.stageComponent().getLocalBounds().withTrimmedTop(tx81z::OpenAMTX81ZEditor::kToolbarH).contains(shown),
+                  "Compact ExtendedSettingsDialog fits below toolbar without clipping");
+            std::vector<juce::Button*> sdBtns;
+            collectButtons(collectButtons, *sd, sdBtns);
+            int sdFired = 0;
+            for (auto* b : sdBtns) {
+                const auto saved = b->onClick;
+                b->onClick = [&sdFired] { ++sdFired; };
+                clickComp(*b, right);
+                clickComp(*b, alt);
+                b->onClick = saved;
+            }
+            check(!sdBtns.empty() && sdFired == 0,
+                  "ExtendedSettingsDialog ignores right-click and Alt-click across all buttons");
+        }
+        ed.setKeyboardVisible(true);
+        ed.setDt81zExpanded(true);
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

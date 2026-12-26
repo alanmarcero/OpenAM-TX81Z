@@ -74,12 +74,12 @@ public:
     }
     void mouseUp(const juce::MouseEvent &e) override
     {
-        if (!opensMenu_)
+        if (!std::exchange(opensMenu_, false))
             Widget::mouseUp(e);
     }
     void mouseDoubleClick(const juce::MouseEvent &e) override
     {
-        if (!opensMenu_)
+        if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
             Widget::mouseDoubleClick(e);
     }
 
@@ -373,7 +373,7 @@ public:
         // Left: Patch browser nav
         prevBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        const int patchW = std::clamp(getWidth() / 5, 130, 240);
+        const int patchW = std::clamp(getWidth() / 6 - (showMidiDrag_ ? 16 : 0), 112, 240);
         patchBtn_.setBounds(r.removeFromLeft(patchW));
         r.removeFromLeft(2);
         nextBtn_.setBounds(r.removeFromLeft(22));
@@ -390,7 +390,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(34));
+        abCopyBtn_.setBounds(r.removeFromLeft(40));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities

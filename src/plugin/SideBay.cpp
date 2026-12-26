@@ -300,7 +300,8 @@ void SideBay::drawOperatorStrips(juce::Graphics& g, juce::Rectangle<float> box) 
         g.drawText("W" + juce::String(wave), r.reduced(6.0f, 4.0f), juce::Justification::topRight);
 
         char fbuf[20]{};
-        if (fix) std::snprintf(fbuf, sizeof(fbuf), "FIX %u", voice_.vced[vd + 11]);
+        if (fix) std::snprintf(fbuf, sizeof(fbuf), "%.0f Hz",
+                               tx81zFixedHz(voice_.vced[vd + 11], voice_.aced[ad + 2], voice_.aced[ad + 1]));
         if (!fix) std::snprintf(fbuf, sizeof(fbuf), "x%.2f", tx81zFrequencyRatio(voice_.vced[vd + 11], voice_.aced[ad + 2]));
         g.setColour(juce::Colour(0xffc6ccd6));
         g.setFont(fonts.mono(10.2f));
@@ -665,6 +666,8 @@ void SideBay::paint(juce::Graphics& g) {
 }
 
 void SideBay::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     for (int i = 0; i < 3; ++i) {
         if (tabRects_[static_cast<size_t>(i)].contains(e.position)) {
             setTab(static_cast<Tab>(i));

@@ -55,6 +55,8 @@ void Dt81zPanel::syncFromVoice(const VoicePatch& v, const EffectSettings& e, int
     effects_ = e;
     opSelMask_ = safeMask;
     lastCcRev_ = ccRev;
+    if (hoveredIdx_ >= 0)
+        updateHoverReadout(hoveredIdx_);
     repaint();
 }
 
@@ -118,7 +120,8 @@ bool Dt81zPanel::isControlDivergent(const DtControlDef& def) const {
     return false;
 }
 
-juce::String Dt81zPanel::formatControlValue(const DtControlDef& def, int val, bool fixedMode) {
+juce::String Dt81zPanel::formatControlValue(const DtControlDef& def, int val, bool fixedMode,
+                                            uint8_t fine0to15, uint8_t fixRange0to7) {
     if (def.target == DtTarget::GlobalVced && def.paramIndex == 52) return "ALG " + juce::String(val + 1);
     if (def.target == DtTarget::GlobalVced && def.paramIndex == 59) {
         static constexpr const char* kLfw[4] = {"SAW UP", "SQUARE", "TRIANGLE", "S&H"};
@@ -157,10 +160,11 @@ juce::String Dt81zPanel::formatControlValue(const DtControlDef& def, int val, bo
     if (def.target == DtTarget::OpVced && def.paramIndex == 11) {
         char buf[24]{};
         if (fixedMode) {
-            std::snprintf(buf, sizeof(buf), "FIX %d", val);
+            std::snprintf(buf, sizeof(buf), "%.0f Hz",
+                          tx81zFixedHz(static_cast<uint8_t>(val), fine0to15, fixRange0to7));
             return juce::String(buf);
         }
-        std::snprintf(buf, sizeof(buf), "x%.2f", tx81zFrequencyRatio(static_cast<uint8_t>(val), 0));
+        std::snprintf(buf, sizeof(buf), "x%.2f", tx81zFrequencyRatio(static_cast<uint8_t>(val), fine0to15));
         return juce::String(buf);
     }
     if (def.target == DtTarget::OpVced && def.paramIndex == 12) {
@@ -593,7 +597,7 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
     juce::Component::SafePointer<Dt81zPanel> safe(this);
     menu.showMenuAsync(
         juce::PopupMenu::Options().withTargetScreenArea(screenArea).withDeletionCheck(*this),
-        [safe, id, vals = std::move(vals), d](int selection) {
+        [safe, id, menuVals = std::move(vals), d](int selection) {
             if (safe == nullptr || selection == 0)
                 return;
             if (safe->midiCc_.applyLockMenuItem(id, selection, 1)) {
@@ -604,7 +608,7 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
                 safe->repaint();
                 return;
             }
-            safe->midiCc_.applyValueMenuItem(id, selection, vals, 20000);
+            safe->midiCc_.applyValueMenuItem(id, selection, menuVals, 20000);
             if (isPerOpTarget(d.target)) {
                 if (const auto* raw = safe->apvts_.getRawParameterValue(id)) {
                     const int v = static_cast<int>(std::lround(raw->load()));
@@ -629,14 +633,22 @@ void Dt81zPanel::updateHoverReadout(int idx) {
     const auto& d = kDt81zControls[static_cast<size_t>(idx)];
     const int op = primarySelectedOp();
     const int val = readControlValue(d, op);
+    const auto readOpParam = [&](const char* stem, uint8_t fallback, uint8_t hi) -> uint8_t {
+        const auto id = "op" + std::to_string(op) + "_" + stem;
+        if (const auto* raw = apvts_.getRawParameterValue(id))
+            return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(midiCc_.valueFor(raw))), 0, static_cast<int>(hi)));
+        return fallback;
+    };
     const int wire = opNumToWireSlot(op);
-    const bool fixed = (voice_.aced[static_cast<size_t>(wire * 5)] & 1u) != 0;
+    const bool fixed = readOpParam("fix", voice_.aced[static_cast<size_t>(wire * 5)] & 1u, 1u) != 0;
+    const uint8_t fixRg = readOpParam("fixrg", voice_.aced[static_cast<size_t>(wire * 5 + 1)] & 7u, 7u);
+    const uint8_t fine = readOpParam("fine", voice_.aced[static_cast<size_t>(wire * 5 + 2)] & 15u, 15u);
     juce::String name = d.readoutName;
     if (isPerOpTarget(d.target)) {
         const auto ops = selectedOps();
         name = (ops.size() == 1 ? ("OP" + juce::String(op)) : juce::String("OP*")) + " " + name;
     }
-    juce::String valStr = formatControlValue(d, val, fixed);
+    juce::String valStr = formatControlValue(d, val, fixed, fine, fixRg);
     if (isControlDivergent(d))
         valStr += " (MIXED)";
     cb_.onHoverReadout(name, valStr);

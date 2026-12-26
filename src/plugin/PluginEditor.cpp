@@ -352,10 +352,22 @@ void OpenAMTX81ZEditor::layoutStage() {
         stage_.dtShadowRect = {};
     }
 
+    const auto fitOverlay = [this](juce::Component& overlay, int padX, int padY, int minW, int minH) {
+        const auto area = stage_.getLocalBounds().withTrimmedTop(kToolbarH).reduced(
+            dt81zExpanded_ ? padX : 16, dt81zExpanded_ ? padY : 8);
+        const float sx = static_cast<float>(area.getWidth()) / static_cast<float>(minW);
+        const float sy = static_cast<float>(area.getHeight()) / static_cast<float>(minH);
+        const float sc = std::clamp(std::min(sx, sy), 0.1f, 1.0f);
+        overlay.setTransform(juce::AffineTransform());
+        overlay.setBounds(0, 0, juce::roundToInt(static_cast<float>(area.getWidth()) / sc),
+                          juce::roundToInt(static_cast<float>(area.getHeight()) / sc));
+        overlay.setTransform(juce::AffineTransform::scale(sc).translated(static_cast<float>(area.getX()),
+                                                                         static_cast<float>(area.getY())));
+    };
     if (browser_ != nullptr && browser_->isVisible())
-        browser_->setBounds(stage_.getLocalBounds().reduced(70, 56));
+        fitOverlay(*browser_, 70, 24, 860, 414);
     if (settings_ != nullptr && settings_->isVisible())
-        settings_->setBounds(stage_.getLocalBounds().reduced(120, 64));
+        fitOverlay(*settings_, 120, 30, 740, 436);
 
     const float s = static_cast<float>(getWidth()) / static_cast<float>(kLogicalW);
     stage_.setTransform(juce::AffineTransform::scale(s));

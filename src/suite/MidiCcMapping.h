@@ -436,7 +436,18 @@ public:
             }
             if (count <= 260) {
                 const int step = count <= 130 ? 5 : 10;
-                const int anchor = (lo == 0 && hi == 254) ? 127 : 0;
+                int anchor = 0;
+                if (lo == 0 && hi > 0) {
+                    const int mid = (hi + 1) / 2;
+                    const auto midTxt = parameter.getText(parameter.convertTo0to1(static_cast<float>(mid)), 32).trim();
+                    const bool midIsZero = (hi == 254)
+                                        || midTxt == "0" || midTxt == "+0" || midTxt == "-0"
+                                        || midTxt == "C" || midTxt.equalsIgnoreCase("center")
+                                        || midTxt.startsWith("0 ") || midTxt.startsWith("+0 ")
+                                        || midTxt.startsWith("0.0");
+                    if (midIsZero)
+                        anchor = mid;
+                }
                 int prev = lo - 1;
                 auto pushInt = [&](int v) {
                     v = juce::jlimit(lo, hi, v);
@@ -453,8 +464,19 @@ public:
                 return;
             }
         }
-        for (int i = 0; i <= 20; ++i)
-            addValue(static_cast<float>(i) / 20.0f);
+        const bool hasZeroCenter = range.start < 0.0f && range.end > 0.0f;
+        const float zeroNorm = hasZeroCenter ? std::clamp(parameter.convertTo0to1(0.0f), 0.0f, 1.0f) : -1.0f;
+        bool zeroInserted = !hasZeroCenter;
+        for (int i = 0; i <= 20; ++i) {
+            const float norm = static_cast<float>(i) / 20.0f;
+            if (!zeroInserted && zeroNorm < norm - 1e-3f) {
+                addValue(zeroNorm);
+                zeroInserted = true;
+            }
+            if (!zeroInserted && std::fabs(zeroNorm - norm) <= 1e-3f)
+                zeroInserted = true;
+            addValue(norm);
+        }
     }
 
     bool applyValueMenuItem(juce::StringRef id, int selection, const std::vector<float> &values,
@@ -516,36 +538,54 @@ public:
         return true;
     }
 
+    juce::String formattedValueFor(juce::StringRef id) const
+    {
+        const auto *entry = find(id);
+        if (entry == nullptr)
+            return {};
+        const float curNorm = entry->parameter.convertTo0to1(entry->effectiveValue());
+        const auto txt = entry->parameter.getText(curNorm, 64).trim();
+        return txt.isNotEmpty() ? txt : entry->parameter.getCurrentValueAsText().trim();
+    }
+
+    bool setParamFromText(juce::StringRef id, const juce::String &text)
+    {
+        auto *entry = find(id);
+        const auto txt = text.trim();
+        if (entry == nullptr || txt.isEmpty())
+            return false;
+        const float norm = entry->parameter.getValueForText(txt);
+        if (!std::isfinite(norm))
+            return false;
+        setNormalizedParam(*entry, norm);
+        return true;
+    }
+
     void promptDirectValueEntry(juce::String id, juce::Component &anchor)
     {
         auto *entry = find(id);
         if (entry == nullptr)
             return;
+        const auto curText = formattedValueFor(id);
         auto *aw = new juce::AlertWindow("Enter Value: " + entry->parameter.getName(64),
-                                         "Current: " + entry->parameter.getCurrentValueAsText(),
+                                         "Current: " + curText,
                                          juce::MessageBoxIconType::NoIcon, &anchor);
-        aw->addTextEditor("val", juce::String(entry->effectiveValue()), "Value:");
+        aw->addTextEditor("val", curText, "Value:");
         aw->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         aw->enterModalState(true,
-            juce::ModalCallbackFunction::create([this, aw, paramId = std::move(id),
+            juce::ModalCallbackFunction::create([this,
+                                                 safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
+                                                 paramId = std::move(id),
                                                  safe = juce::Component::SafePointer<juce::Component>(&anchor)](int res) {
-                if (res != 1 || safe == nullptr)
+                if (res != 1 || safe == nullptr || safeAw == nullptr)
                     return;
-                auto *e = find(paramId);
-                if (e == nullptr)
-                    return;
-                const auto txt = aw->getTextEditorContents("val").trim();
-                if (txt.isEmpty())
-                    return;
-                const auto rng = e->parameter.getNormalisableRange();
-                const float parsed = std::clamp(txt.getFloatValue(), rng.start, rng.end);
-                setNormalizedParam(*e, e->parameter.convertTo0to1(parsed));
+                setParamFromText(paramId, safeAw->getTextEditorContents("val"));
             }),
             true);
     }
 
-    void showMenu(juce::String id, juce::Component &anchor)
+    void showMenu(juce::String id, juce::Component &anchor, juce::Rectangle<int> targetScreenArea = {})
     {
         juce::PopupMenu menu;
         addLockMenuItem(menu, id, 1);
@@ -565,7 +605,10 @@ public:
         menu.addItem(4, "Copy Value");
         menu.addItem(5, "Paste Value", hasCopiedNorm_);
 
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+        auto options = juce::PopupMenu::Options().withTargetComponent(&anchor);
+        if (!targetScreenArea.isEmpty())
+            options = options.withTargetScreenArea(targetScreenArea);
+        menu.showMenuAsync(options,
             [this, parameterId = std::move(id), values = std::move(vals),
              safe = juce::Component::SafePointer<juce::Component>(&anchor)](int selection) {
                 if (safe == nullptr || selection == 0)
@@ -581,12 +624,12 @@ public:
             });
     }
 
-    void showMenu(std::vector<juce::String> ids, juce::Component &anchor)
+    void showMenu(std::vector<juce::String> ids, juce::Component &anchor, juce::Rectangle<int> targetScreenArea = {})
     {
         if (ids.empty())
             return;
         if (ids.size() == 1) {
-            showMenu(std::move(ids.front()), anchor);
+            showMenu(std::move(ids.front()), anchor, targetScreenArea);
             return;
         }
         juce::PopupMenu menu;
@@ -610,7 +653,10 @@ public:
         menu.addSubMenu("Lock Param", lockSub);
         menu.addSubMenu("CC Assignment", ccSub);
         menu.addSubMenu("Value", valSub);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+        auto options = juce::PopupMenu::Options().withTargetComponent(&anchor);
+        if (!targetScreenArea.isEmpty())
+            options = options.withTargetScreenArea(targetScreenArea);
+        menu.showMenuAsync(options,
             [this, paramIds = std::move(ids), values = std::move(valueItems),
              safe = juce::Component::SafePointer<juce::Component>(&anchor)](int selection) {
                 if (safe == nullptr || selection <= 0)

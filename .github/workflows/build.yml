@@ -150,7 +150,7 @@ jobs:
         id: ver
         run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
       - name: Configure
-        run: cmake -B build -T ClangCL -DCMAKE_BUILD_TYPE=Release -DOPENAM_TX81Z_BUILD_PLUGIN=ON -DOPENAM_TX81Z_BUILD_TESTS=OFF -DOPENAM_TX81Z_BUILD_SHOT=OFF
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENAM_TX81Z_BUILD_PLUGIN=ON -DOPENAM_TX81Z_BUILD_TESTS=OFF -DOPENAM_TX81Z_BUILD_SHOT=OFF
       - name: Build VST3, LV2, CLAP, Standalone
         run: cmake --build build --target OpenAM_TX81Z_VST3 OpenAM_TX81Z_LV2 OpenAM_TX81Z_CLAP OpenAM_TX81Z_Standalone -j 4
       - name: Download & Run pluginval (strictness 8)

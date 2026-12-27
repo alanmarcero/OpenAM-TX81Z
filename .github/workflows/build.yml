@@ -44,20 +44,29 @@ jobs:
       - name: Run pluginval (strictness 8)
         shell: pwsh
         run: |
-          $vst3 = Get-ChildItem -Path build -Filter "OpenAM-TX81Z.vst3" -Recurse | Select-Object -First 1
-          .\pluginval\pluginval.exe --strictness-level 8 --validate-in-process --validate $vst3.FullName
+          $vst3 = "build\OpenAM_TX81Z_artefacts\Release\VST3\OpenAM-TX81Z.vst3"
+          if (-not (Test-Path $vst3)) { Write-Error "Missing VST3 bundle: $vst3"; exit 1 }
+          $vst3Bin = Get-ChildItem "$vst3\Contents\x86_64-win\*.vst3" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Select-Object -First 1
+          if (-not $vst3Bin) { Write-Error "Missing or empty VST3 binary inside $vst3\Contents\x86_64-win"; exit 1 }
+          .\pluginval\pluginval.exe --strictness-level 8 --validate-in-process --validate $vst3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package Windows Release Zip
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           $stage = "OpenAM-TX81Z-v$v-Windows-x64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          $vst3 = Get-ChildItem -Path build -Filter "OpenAM-TX81Z.vst3" -Recurse | Select-Object -First 1
-          $exe = Get-ChildItem -Path build -Filter "OpenAM-TX81Z.exe" -Recurse | Select-Object -First 1
-          $clap = Get-ChildItem -Path build -Filter "OpenAM-TX81Z.clap" -Recurse | Select-Object -First 1
-          Copy-Item -Recurse $vst3.FullName "$stage/"
-          Copy-Item $exe.FullName "$stage/"
-          if ($clap) { Copy-Item -Recurse $clap.FullName "$stage/" }
+          $artefacts = "build\OpenAM_TX81Z_artefacts\Release"
+          $vst3 = "$artefacts\VST3\OpenAM-TX81Z.vst3"
+          $exe = "$artefacts\Standalone\OpenAM-TX81Z.exe"
+          $clap = "$artefacts\CLAP\OpenAM-TX81Z.clap"
+          if (-not (Test-Path $vst3)) { Write-Error "Missing VST3 bundle: $vst3"; exit 1 }
+          $vst3Bin = Get-ChildItem "$vst3\Contents\x86_64-win\*.vst3" -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Select-Object -First 1
+          if (-not $vst3Bin) { Write-Error "Missing or empty VST3 binary inside $vst3\Contents\x86_64-win"; exit 1 }
+          if (-not (Test-Path $exe)) { Write-Error "Missing Standalone exe: $exe"; exit 1 }
+          Copy-Item -Recurse $vst3 "$stage/"
+          Copy-Item $exe "$stage/"
+          if (Test-Path $clap) { Copy-Item -Recurse $clap "$stage/" }
           Copy-Item README.md, LICENSE "$stage/"
           Copy-Item presets/README.md "$stage/PRESETS-README.md"
           Copy-Item third_party/ymfm/LICENSE "$stage/YMFM-LICENSE.txt"

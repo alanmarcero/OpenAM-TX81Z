@@ -27,7 +27,7 @@ public:
     void setHoverReadout(const juce::String& label, const juce::String& value);
     void updateState(const VoicePatch& voice, const EffectSettings& effects,
                      const std::array<PerformancePatch, 24>& perfs, int selectedOpMask,
-                     uint8_t voiceMask, const std::array<uint8_t, 8>& voiceLevels,
+                     uint32_t voiceMask, const std::array<uint8_t, 24>& voiceLevels,
                      const std::array<float, 128>& scope);
 
     void paint(juce::Graphics& g) override;
@@ -51,8 +51,8 @@ private:
     std::array<PerformancePatch, 24> perfs_{};
     int perfIdx_ = 0;
     int selMask_ = 0x01;
-    uint8_t voiceMask_ = 0;
-    std::array<uint8_t, 8> voiceLevels_{};
+    uint32_t voiceMask_ = 0;
+    std::array<uint8_t, 24> voiceLevels_{};
     std::array<float, 128> scope_{};
     juce::String hoverLabel_;
     juce::String hoverValue_;

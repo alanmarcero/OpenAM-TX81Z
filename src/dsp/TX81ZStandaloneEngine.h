@@ -14,7 +14,9 @@ namespace tx81z {
 // Pure-C++ 4-op YM2414 voice driver used before a user supplies a TX81Z ROM.
 class TX81ZStandaloneEngine {
 public:
-    static constexpr int kNumVoices = 8;
+    static constexpr int kNumChips = 3;
+    static constexpr int kVoicesPerChip = 8;
+    static constexpr int kNumVoices = kNumChips * kVoicesPerChip;
 
     TX81ZStandaloneEngine();
 
@@ -23,7 +25,7 @@ public:
     const VoicePatch& currentVoice() const { return voice_; }
     const EffectSettings& currentEffects() const { return effects_; }
     void setEffects(const EffectSettings& e) { effects_ = e; }
-    void setAuthenticDac(bool on) { synth_.setAuthenticDac(on); }
+    void setAuthenticDac(bool on);
 
     void noteOn(uint8_t note, uint8_t velocity);
     void noteOff(uint8_t note);
@@ -43,8 +45,8 @@ public:
     void processAudio(float* outL, float* outR, int numSamples, double sampleRate);
 
     HD44780::Snapshot lcdSnapshot() const;
-    uint8_t activeChannelMask() const { return synth_.activeChannelMask(); }
-    uint8_t channelLevel(uint32_t ch) const { return synth_.channelLevel(ch); }
+    uint32_t activeChannelMask() const;
+    uint8_t channelLevel(uint32_t ch) const;
     uint16_t heldNoteCount() const;
 
 private:
@@ -65,7 +67,10 @@ private:
     int allocateVoice(uint8_t note);
     void stepControl();
 
-    Ym2414Synth synth_;
+    std::array<Ym2414Synth, kNumChips> synths_;
+    std::array<float, 4> histL_{};
+    std::array<float, 4> histR_{};
+    double resampFrac_ = 0.0;
     VoicePatch voice_;
     EffectSettings effects_;
     std::string bankLabel_ = "INT";

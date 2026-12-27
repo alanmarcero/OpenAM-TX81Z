@@ -89,6 +89,8 @@ public:
     uint8_t currentMode() const { return readSram(0x7772) & 0x07; }
     uint8_t currentVoiceIndex() const { return readSram(0x7773); }
     uint8_t currentPerfIndex() const { return readSram(0x7779); }
+    bool isSingleMonoMode() const;
+    bool hasPendingWork() const;
 
     VoicePatch readVoiceEditBuffer() const;
     EffectSettings readEffectSettings() const;

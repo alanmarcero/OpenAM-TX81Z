@@ -4,7 +4,9 @@
 #include "BinaryData.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -147,6 +149,10 @@ OpenAMTX81ZProcessor::OpenAMTX81ZProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts_(*this, nullptr, "OpenAMTX81ZState", createParameterLayout()),
       midiCc_(apvts_) {
+    for (auto& b : boards_)
+        b = std::make_unique<TX81ZBoard>();
+    clearRomVoiceRouting();
+
     extSettings_.rt.turboMidi = false;
     extSettings_.rt.postFx.enabled = false;
     extSettings_.rt.authenticDac = true;
@@ -259,6 +265,8 @@ void OpenAMTX81ZProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         const size_t cap = static_cast<size_t>(std::max(1024, samplesPerBlock * 2));
         scratchL_.assign(cap, 0.0f);
         scratchR_.assign(cap, 0.0f);
+        boardScratchL_.assign(cap, 0.0f);
+        boardScratchR_.assign(cap, 0.0f);
         deferredMidi_.ensureSize(4096);
         postFx_.prepare(sampleRate_);
         limiter_.prepare(sampleRate_);
@@ -279,10 +287,168 @@ void OpenAMTX81ZProcessor::releaseResources() {
 void OpenAMTX81ZProcessor::reset() {
     const juce::SpinLock::ScopedLockType guard(engineLock_);
     standalone_.allNotesOff();
-    board_.releaseAllSwitches();
+    for (auto& b : boards_)
+        b->releaseAllSwitches();
+    clearRomVoiceRouting();
+    if (romLoaded_.load(std::memory_order_relaxed)) {
+        const uint8_t ch = boards_[0]->midiTxChannelForSysex();
+        romBroadcastCc(ch, 64, 0);
+        romBroadcastCc(ch, 123, 0);
+        romBroadcastCc(ch, 120, 0);
+    }
     clearHeldNotes();
     postFx_.reset();
     limiter_.reset();
+}
+
+void OpenAMTX81ZProcessor::clearRomVoiceRouting() {
+    for (auto& row : romNoteBoard_)
+        row.fill(-1);
+    for (auto& row : romNoteState_)
+        row.fill(0);
+    romSustainDown_.fill(false);
+    romBoardHeld_.fill(0);
+    romBoardSustained_.fill(0);
+    romBoardWakeSamples_.fill(0);
+    nextRomBoard_ = 0;
+}
+
+void OpenAMTX81ZProcessor::wakeRomBoard(int boardIdx, double seconds) {
+    if (boardIdx <= 0 || boardIdx >= kNumRomBoards)
+        return;
+    const int minWake = std::max(256, static_cast<int>(sampleRate_ * seconds));
+    auto& wake = romBoardWakeSamples_[static_cast<size_t>(boardIdx)];
+    if (wake < minWake)
+        wake = minWake;
+}
+
+void OpenAMTX81ZProcessor::romLoadVoice(const VoicePatch& v) {
+    for (int b = 0; b < kNumRomBoards; ++b) {
+        boards_[static_cast<size_t>(b)]->loadVoiceIntoEditBuffer(v);
+        wakeRomBoard(b, 0.5);
+    }
+}
+
+void OpenAMTX81ZProcessor::romRouteNoteOn(uint8_t ch, uint8_t note, uint8_t vel) {
+    const uint8_t c = ch & 0x0Fu;
+    const uint8_t n = note & 0x7Fu;
+    const uint8_t v = vel & 0x7Fu;
+    if (v == 0) {
+        romRouteNoteOff(c, n);
+        return;
+    }
+
+    const auto boardLoad = [this](int b) {
+        const auto idx = static_cast<size_t>(b);
+        return std::max(romBoardHeld_[idx] + romBoardSustained_[idx],
+                        std::popcount(boards_[idx]->synth().activeChannelMask()));
+    };
+
+    const bool mono = boards_[0]->isSingleMonoMode();
+    int8_t& owner = romNoteBoard_[c][n];
+    uint8_t& state = romNoteState_[c][n];
+    int target = -1;
+
+    if (owner >= 0 && owner < kNumRomBoards) {
+        target = owner;
+        if (mono && owner != 0) {
+            const auto prev = static_cast<size_t>(owner);
+            boards_[prev]->sendMidiNoteOff(c, n);
+            wakeRomBoard(owner);
+            if (state == 1 && romBoardHeld_[prev] > 0) --romBoardHeld_[prev];
+            if (state == 2 && romBoardSustained_[prev] > 0) --romBoardSustained_[prev];
+            owner = -1;
+            state = 0;
+            target = 0;
+        }
+    }
+    if (target < 0 && mono)
+        target = 0;
+    if (target < 0 && boardLoad(0) == 0) {
+        target = 0;
+        nextRomBoard_ = 1;
+    }
+    if (target < 0) {
+        int bestBoard = nextRomBoard_;
+        int bestLoad = INT_MAX;
+        for (int step = 0; step < kNumRomBoards; ++step) {
+            const int cand = (nextRomBoard_ + step) % kNumRomBoards;
+            const int load = boardLoad(cand);
+            if (load < bestLoad) {
+                bestLoad = load;
+                bestBoard = cand;
+            }
+        }
+        target = bestBoard;
+        nextRomBoard_ = (target + 1) % kNumRomBoards;
+    }
+
+    const auto ti = static_cast<size_t>(target);
+    if (state == 2 && romBoardSustained_[ti] > 0) {
+        --romBoardSustained_[ti];
+        ++romBoardHeld_[ti];
+    }
+    if (state == 0)
+        ++romBoardHeld_[ti];
+    owner = static_cast<int8_t>(target);
+    state = 1;
+    boards_[ti]->sendMidiNoteOn(c, n, v);
+    wakeRomBoard(target);
+}
+
+void OpenAMTX81ZProcessor::romRouteNoteOff(uint8_t ch, uint8_t note) {
+    const uint8_t c = ch & 0x0Fu;
+    const uint8_t n = note & 0x7Fu;
+    int8_t& owner = romNoteBoard_[c][n];
+    uint8_t& state = romNoteState_[c][n];
+    if (owner < 0 || owner >= kNumRomBoards) {
+        boards_[0]->sendMidiNoteOff(c, n);
+        for (int b = 1; b < kNumRomBoards; ++b) {
+            if (boards_[static_cast<size_t>(b)]->synth().activeChannelMask() != 0u) {
+                boards_[static_cast<size_t>(b)]->sendMidiNoteOff(c, n);
+                wakeRomBoard(b);
+            }
+        }
+        return;
+    }
+
+    const int b = owner;
+    const auto bi = static_cast<size_t>(b);
+    boards_[bi]->sendMidiNoteOff(c, n);
+    wakeRomBoard(b);
+    if (state == 1 && romBoardHeld_[bi] > 0)
+        --romBoardHeld_[bi];
+    if (romSustainDown_[c]) {
+        if (state != 2)
+            ++romBoardSustained_[bi];
+        state = 2;
+        return;
+    }
+    if (state == 2 && romBoardSustained_[bi] > 0)
+        --romBoardSustained_[bi];
+    state = 0;
+    owner = -1;
+}
+
+void OpenAMTX81ZProcessor::romBroadcastMidi(const uint8_t* data, size_t len) {
+    for (int b = 0; b < kNumRomBoards; ++b) {
+        boards_[static_cast<size_t>(b)]->sendMidiBytes(data, len);
+        wakeRomBoard(b);
+    }
+}
+
+void OpenAMTX81ZProcessor::romBroadcastCc(uint8_t ch, uint8_t cc, uint8_t val) {
+    for (int b = 0; b < kNumRomBoards; ++b) {
+        boards_[static_cast<size_t>(b)]->sendMidiCc(ch, cc, val);
+        wakeRomBoard(b);
+    }
+}
+
+void OpenAMTX81ZProcessor::romBroadcastParam(uint8_t group, uint8_t param, uint8_t value) {
+    for (int b = 0; b < kNumRomBoards; ++b) {
+        boards_[static_cast<size_t>(b)]->queueParamChange(group, param, value);
+        wakeRomBoard(b);
+    }
 }
 
 bool OpenAMTX81ZProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -392,7 +558,7 @@ void OpenAMTX81ZProcessor::clearHeldNotes() noexcept {
 
 void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
     const bool useRom = romLoaded_.load(std::memory_order_relaxed);
-    const uint8_t ch = useRom ? board_.midiTxChannelForSysex() : 0u;
+    const uint8_t ch = useRom ? boards_[0]->midiTxChannelForSysex() : 0u;
     const int avail = cmdFifo_.getNumReady();
     if (avail <= 0)
         return;
@@ -400,30 +566,36 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
     auto runOne = [&](const UiCmd& c) {
         if (c.type == CmdType::NoteOn) {
             recordHeldNote(c.a, true);
-            if (useRom) { board_.sendMidiNoteOn(ch, c.a, c.b); return; }
+            if (useRom) { romRouteNoteOn(ch, c.a, c.b); return; }
             standalone_.noteOn(c.a, c.b);
             return;
         }
         if (c.type == CmdType::NoteOff) {
             recordHeldNote(c.a, false);
-            if (useRom) { board_.sendMidiNoteOff(ch, c.a); return; }
+            if (useRom) { romRouteNoteOff(ch, c.a); return; }
             standalone_.noteOff(c.a);
             return;
         }
         if (c.type == CmdType::PitchBend) {
-            if (useRom) { board_.sendMidiPitchBend(ch, c.i16); return; }
+            if (useRom) {
+                for (int b = 0; b < kNumRomBoards; ++b) {
+                    boards_[static_cast<size_t>(b)]->sendMidiPitchBend(ch, c.i16);
+                    wakeRomBoard(b);
+                }
+                return;
+            }
             standalone_.setPitchBend(c.i16);
             return;
         }
         if (c.type == CmdType::ModWheel) {
-            if (useRom) { board_.sendMidiCc(ch, 1, c.a); return; }
+            if (useRom) { romBroadcastCc(ch, 1, c.a); return; }
             standalone_.setModWheel(c.a);
             return;
         }
         if (c.type == CmdType::Aftertouch) {
             if (useRom) {
                 const uint8_t msg[2] = {static_cast<uint8_t>(0xD0u | ch), c.a};
-                board_.sendMidiBytes(msg, 2);
+                romBroadcastMidi(msg, 2);
                 return;
             }
             standalone_.setChannelAftertouch(c.a);
@@ -432,7 +604,10 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
         if (c.type == CmdType::SwitchDown) {
             if (useRom) {
                 const auto idx = static_cast<size_t>(c.a);
-                board_.setSwitchDown(static_cast<PanelSwitch>(c.a), true);
+                for (int b = 0; b < kNumRomBoards; ++b) {
+                    boards_[static_cast<size_t>(b)]->setSwitchDown(static_cast<PanelSwitch>(c.a), true);
+                    wakeRomBoard(b);
+                }
                 if (idx < swHoldSamples_.size()) {
                     swPendingUp_[idx] = false;
                     swHoldSamples_[idx] = std::max(256, static_cast<int>(sampleRate * 0.050));
@@ -453,11 +628,20 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
                 swPendingUp_[idx] = true;
                 return;
             }
-            board_.setSwitchDown(static_cast<PanelSwitch>(c.a), false);
+            for (int b = 0; b < kNumRomBoards; ++b) {
+                boards_[static_cast<size_t>(b)]->setSwitchDown(static_cast<PanelSwitch>(c.a), false);
+                wakeRomBoard(b);
+            }
             return;
         }
         if (c.type == CmdType::SwitchPress) {
-            if (useRom) { board_.pressSwitch(static_cast<PanelSwitch>(c.a), 50); return; }
+            if (useRom) {
+                for (int b = 0; b < kNumRomBoards; ++b) {
+                    boards_[static_cast<size_t>(b)]->pressSwitch(static_cast<PanelSwitch>(c.a), 50);
+                    wakeRomBoard(b);
+                }
+                return;
+            }
             const auto sw = static_cast<PanelSwitch>(c.a);
             if (sw == PanelSwitch::Inc || sw == PanelSwitch::ParamRight)
                 pendingStandaloneStep_.fetch_add(1, std::memory_order_relaxed);
@@ -467,7 +651,7 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
         }
         if (c.type == CmdType::ParamChange) {
             if (useRom) {
-                board_.queueParamChange(c.a, c.b, c.c);
+                romBroadcastParam(c.a, c.b, c.c);
                 return;
             }
             standalone_.applyParamChange(c.a, c.b, c.c);
@@ -475,7 +659,7 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
         }
         if (c.type == CmdType::EffectChange) {
             if (useRom) {
-                board_.queueParamChange(c.a, c.b, c.c);
+                romBroadcastParam(c.a, c.b, c.c);
                 return;
             }
             standalone_.applyEffectParamChange(c.b, c.c);
@@ -487,11 +671,12 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
             pitchBendNow_.store(8192, std::memory_order_relaxed);
             modWheelNow_.store(0, std::memory_order_relaxed);
             if (useRom) {
+                clearRomVoiceRouting();
                 // The firmware ignores CC 121 and keeps pedal-held notes through CC 123.
-                board_.sendMidiCc(ch, 64, 0);
-                board_.sendMidiCc(ch, 121, 0);
-                board_.sendMidiCc(ch, 123, 0);
-                board_.sendMidiCc(ch, 120, 0);
+                romBroadcastCc(ch, 64, 0);
+                romBroadcastCc(ch, 121, 0);
+                romBroadcastCc(ch, 123, 0);
+                romBroadcastCc(ch, 120, 0);
                 return;
             }
             standalone_.resetAllControllers();
@@ -501,7 +686,7 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
         if (c.type == CmdType::Chord) {
             for (uint8_t n : chordNotes_) {
                 recordHeldNote(n, true);
-                if (useRom) board_.sendMidiNoteOn(ch, n, 96);
+                if (useRom) romRouteNoteOn(ch, n, 96);
                 if (!useRom) standalone_.noteOn(n, 96);
             }
             chordReleaseSamples_.store(static_cast<int>(sampleRate * 0.9), std::memory_order_relaxed);
@@ -512,7 +697,7 @@ void OpenAMTX81ZProcessor::drainCmdsOnAudioThread(double sampleRate) {
                 return;
             for (uint8_t n : chordNotes_) {
                 recordHeldNote(n, false);
-                if (useRom) board_.sendMidiNoteOff(ch, n);
+                if (useRom) romRouteNoteOff(ch, n);
                 if (!useRom) standalone_.noteOff(n);
             }
         }
@@ -565,8 +750,9 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     const auto t0 = std::chrono::steady_clock::now();
     const auto rt = rtSettings_.read();
     const bool useRom = romLoaded_.load(std::memory_order_relaxed);
-    const uint8_t ch = useRom ? board_.midiTxChannelForSysex() : 0u;
-    board_.setTurboMidi(rt.turboMidi);
+    const uint8_t ch = useRom ? boards_[0]->midiTxChannelForSysex() : 0u;
+    for (auto& b : boards_)
+        b->setTurboMidi(rt.turboMidi);
 
     const auto dispatchMidi = [&](const juce::MidiMessage& msg) {
         const uint8_t* raw = msg.getRawData();
@@ -574,7 +760,7 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         if (sz <= 0)
             return;
         if (msg.isSysEx()) {
-            if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+            if (useRom) romBroadcastMidi(raw, static_cast<size_t>(sz));
             if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
             return;
         }
@@ -593,19 +779,83 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 if (cc == 1)
                     modWheelNow_.store(val, std::memory_order_relaxed);
             }
-            if (cc == 64 && rt.sustainInverted) {
-                const uint8_t inv[3] = {raw[0], 64u, static_cast<uint8_t>(127 - val)};
-                if (useRom) board_.sendMidiBytes(inv, 3);
-                if (!useRom) standalone_.handleMidiMessage(inv, 3);
+            const auto channel = static_cast<uint8_t>(msg.getChannel() - 1);
+            if (cc == 64) {
+                const uint8_t effVal = static_cast<uint8_t>(rt.sustainInverted ? (127 - val) : val);
+                if (useRom) {
+                    const uint8_t c = channel & 0x0Fu;
+                    const bool down = (effVal & 0x7Fu) >= 64u;
+                    const bool omni = boards_[0]->midiRcvChannel() >= 16u;
+                    romBroadcastCc(c, 64u, effVal & 0x7Fu);
+                    const int cBegin = omni ? 0 : static_cast<int>(c);
+                    const int cEnd = omni ? 16 : static_cast<int>(c) + 1;
+                    for (int mc = cBegin; mc < cEnd; ++mc) {
+                        romSustainDown_[static_cast<size_t>(mc)] = down;
+                        if (down)
+                            continue;
+                        for (int n = 0; n < 128; ++n) {
+                            auto& st = romNoteState_[static_cast<size_t>(mc)][static_cast<size_t>(n)];
+                            auto& own = romNoteBoard_[static_cast<size_t>(mc)][static_cast<size_t>(n)];
+                            if (st != 2)
+                                continue;
+                            if (own >= 0 && own < kNumRomBoards) {
+                                if (romBoardSustained_[static_cast<size_t>(own)] > 0)
+                                    --romBoardSustained_[static_cast<size_t>(own)];
+                                wakeRomBoard(own);
+                            }
+                            st = 0;
+                            own = -1;
+                        }
+                    }
+                    return;
+                }
+                const uint8_t sustainMsg[3] = {raw[0], 64u, effVal};
+                standalone_.handleMidiMessage(sustainMsg, 3);
                 return;
             }
             // The firmware ignores CC 120 and 121: send the pedal-up both imply, and All Notes Off for 120.
-            const auto channel = static_cast<uint8_t>(msg.getChannel() - 1);
             if (useRom && (cc == 120 || cc == 121))
-                board_.sendMidiCc(channel, 64, 0);
+                romBroadcastCc(channel, 64, 0);
             if (useRom && cc == 120)
-                board_.sendMidiCc(channel, 123, 0);
-            if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+                romBroadcastCc(channel, 123, 0);
+            if (useRom && (cc == 120 || cc == 121 || cc == 123)) {
+                const uint8_t c = channel & 0x0Fu;
+                const bool omni = boards_[0]->midiRcvChannel() >= 16u;
+                const int cBegin = omni ? 0 : static_cast<int>(c);
+                const int cEnd = omni ? 16 : static_cast<int>(c) + 1;
+                for (int mc = cBegin; mc < cEnd; ++mc) {
+                    if (cc == 120 || cc == 121)
+                        romSustainDown_[static_cast<size_t>(mc)] = false;
+                    for (int n = 0; n < 128; ++n) {
+                        auto& st = romNoteState_[static_cast<size_t>(mc)][static_cast<size_t>(n)];
+                        auto& own = romNoteBoard_[static_cast<size_t>(mc)][static_cast<size_t>(n)];
+                        if (st == 0 || own < 0 || own >= kNumRomBoards)
+                            continue;
+                        const auto b = static_cast<size_t>(own);
+                        if (cc == 121) {
+                            if (st == 2) {
+                                if (romBoardSustained_[b] > 0) --romBoardSustained_[b];
+                                st = 0;
+                                own = -1;
+                            }
+                            continue;
+                        }
+                        if (cc == 123 && romSustainDown_[static_cast<size_t>(mc)]) {
+                            if (st == 1) {
+                                if (romBoardHeld_[b] > 0) --romBoardHeld_[b];
+                                ++romBoardSustained_[b];
+                                st = 2;
+                            }
+                            continue;
+                        }
+                        if (st == 1 && romBoardHeld_[b] > 0) --romBoardHeld_[b];
+                        if (st == 2 && romBoardSustained_[b] > 0) --romBoardSustained_[b];
+                        st = 0;
+                        own = -1;
+                    }
+                }
+            }
+            if (useRom) romBroadcastMidi(raw, static_cast<size_t>(sz));
             if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
             return;
         }
@@ -613,13 +863,13 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             if (rt.ignoreProgramChange)
                 return;
             midiCc_.clearPerformance();
-            if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+            if (useRom) romBroadcastMidi(raw, static_cast<size_t>(sz));
             else pendingStandalonePc_.store(std::clamp(msg.getProgramChangeNumber(), 0, 127), std::memory_order_relaxed);
             return;
         }
         if (msg.isPitchWheel()) {
             pitchBendNow_.store(msg.getPitchWheelValue(), std::memory_order_relaxed);
-            if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+            if (useRom) romBroadcastMidi(raw, static_cast<size_t>(sz));
             if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
             return;
         }
@@ -628,28 +878,34 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             const uint8_t vel = static_cast<uint8_t>(suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve));
             recordHeldNote(static_cast<uint8_t>(note & 0x7F), true);
+            if (useRom) {
+                romRouteNoteOn(static_cast<uint8_t>(raw[0] & 0x0Fu), static_cast<uint8_t>(note & 0x7F), vel);
+                return;
+            }
             const uint8_t shaped[3] = {raw[0], static_cast<uint8_t>(note & 0x7F), vel};
-            if (useRom) board_.sendMidiBytes(shaped, 3);
-            if (!useRom) standalone_.handleMidiMessage(shaped, 3);
+            standalone_.handleMidiMessage(shaped, 3);
             return;
         }
         if (msg.isNoteOff()) {
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             recordHeldNote(static_cast<uint8_t>(note & 0x7F), false);
+            if (useRom) {
+                romRouteNoteOff(static_cast<uint8_t>(raw[0] & 0x0Fu), static_cast<uint8_t>(note & 0x7F));
+                return;
+            }
             const uint8_t shaped[3] = {raw[0], static_cast<uint8_t>(note & 0x7F), raw[2]};
-            if (useRom) board_.sendMidiBytes(shaped, 3);
-            if (!useRom) standalone_.handleMidiMessage(shaped, 3);
+            standalone_.handleMidiMessage(shaped, 3);
             return;
         }
         if (msg.isChannelPressure()) {
             const uint8_t shapedVal = static_cast<uint8_t>(suite::shapeVelocity127(msg.getChannelPressureValue(), rt.aftertouchCurve));
             const uint8_t atMsg[2] = {raw[0], shapedVal};
-            if (useRom) board_.sendMidiBytes(atMsg, 2);
+            if (useRom) romBroadcastMidi(atMsg, 2);
             if (!useRom) standalone_.handleMidiMessage(atMsg, 2);
             return;
         }
-        if (useRom) board_.sendMidiBytes(raw, static_cast<size_t>(sz));
+        if (useRom) romBroadcastMidi(raw, static_cast<size_t>(sz));
         if (!useRom) standalone_.handleMidiMessage(raw, static_cast<size_t>(sz));
     };
 
@@ -671,7 +927,7 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 continue;
             b.lastVal = v;
             if (useRom) {
-                board_.queueParamChange(b.group, b.param, static_cast<uint8_t>(v));
+                romBroadcastParam(b.group, b.param, static_cast<uint8_t>(v));
                 continue;
             }
             if (b.isEffect) {
@@ -683,7 +939,7 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         if (hasOpMask && curOpMask != lastOpEnableMask_) {
             lastOpEnableMask_ = curOpMask;
             if (useRom) {
-                board_.queueParamChange(0x12, 93, curOpMask);
+                romBroadcastParam(0x12, 93, curOpMask);
             } else {
                 standalone_.applyParamChange(0x12, 93, curOpMask);
             }
@@ -696,7 +952,7 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             chordReleaseSamples_.store(0, std::memory_order_relaxed);
             for (uint8_t n : chordNotes_) {
                 recordHeldNote(n, false);
-                if (useRom) board_.sendMidiNoteOff(ch, n);
+                if (useRom) romRouteNoteOff(ch, n);
                 if (!useRom) standalone_.noteOff(n);
             }
         }
@@ -717,7 +973,8 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     const float width = std::clamp(MidiCcMapping::valueForEntry(ccStereoWidth_), 0.0f, 2.0f);
     const bool dacOn = MidiCcMapping::valueForEntry(ccYm3012Dac_) >= 0.5f;
-    board_.synth().setAuthenticDac(dacOn);
+    for (auto& b : boards_)
+        b->synth().setAuthenticDac(dacOn);
     standalone_.setAuthenticDac(dacOn);
 
     limiter_.setMasterVolumeDb(MidiCcMapping::valueForEntry(ccMasterVol_));
@@ -743,7 +1000,29 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         const int n = std::min(end - offset, chunkMax);
         float* sl = scratchL_.data();
         float* sr = scratchR_.data();
-        if (useRom) board_.processAudio(sl, sr, n, sampleRate_);
+        if (useRom) {
+            boards_[0]->processAudio(sl, sr, n, sampleRate_);
+            for (int b = 1; b < kNumRomBoards; ++b) {
+                const auto bi = static_cast<size_t>(b);
+                const bool busy = romBoardHeld_[bi] > 0
+                               || romBoardSustained_[bi] > 0
+                               || romBoardWakeSamples_[bi] > 0
+                               || boards_[bi]->synth().activeChannelMask() != 0u
+                               || boards_[bi]->hasPendingWork();
+                if (!busy)
+                    continue;
+                boards_[bi]->processAudio(boardScratchL_.data(), boardScratchR_.data(), n, sampleRate_);
+                for (int i = 0; i < n; ++i) {
+                    sl[i] += boardScratchL_[static_cast<size_t>(i)];
+                    sr[i] += boardScratchR_[static_cast<size_t>(i)];
+                }
+                const bool sounding = boards_[bi]->synth().activeChannelMask() != 0u;
+                if (sounding)
+                    romBoardWakeSamples_[bi] = std::max(romBoardWakeSamples_[bi], 32);
+                if (!sounding && romBoardHeld_[bi] == 0 && romBoardSustained_[bi] == 0 && !boards_[bi]->hasPendingWork())
+                    romBoardWakeSamples_[bi] = std::max(0, romBoardWakeSamples_[bi] - n);
+            }
+        }
         if (!useRom) standalone_.processAudio(sl, sr, n, sampleRate_);
 
         // Modest headroom gain matching reference OpenAM FM plugins (limiter prevents clipping).
@@ -785,7 +1064,10 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             swHoldSamples_[i] = 0;
             if (!swPendingUp_[i]) continue;
             swPendingUp_[i] = false;
-            board_.setSwitchDown(static_cast<PanelSwitch>(i), false);
+            for (int b = 0; b < kNumRomBoards; ++b) {
+                boards_[static_cast<size_t>(b)]->setSwitchDown(static_cast<PanelSwitch>(i), false);
+                wakeRomBoard(b);
+            }
         }
     }
 
@@ -805,18 +1087,22 @@ void OpenAMTX81ZProcessor::publishAudioSnapshot(float peakL, float peakR, float 
 
     const bool useRom = romLoaded_.load(std::memory_order_relaxed);
     if (useRom) {
-        ledMask_.store(board_.ledMask(), std::memory_order_relaxed);
-        voiceMask_.store(board_.synth().activeChannelMask(), std::memory_order_relaxed);
-        for (uint32_t i = 0; i < 8; ++i)
-            voiceLevels_[i].store(board_.synth().channelLevel(i), std::memory_order_relaxed);
-        sysexEnabled_.store(board_.sysexEnabled(), std::memory_order_relaxed);
-        midiRcvCh_.store(board_.midiRcvChannel(), std::memory_order_relaxed);
-        mode_.store(board_.currentMode(), std::memory_order_relaxed);
+        ledMask_.store(boards_[0]->ledMask(), std::memory_order_relaxed);
+        uint32_t mask = 0;
+        for (uint32_t b = 0; b < static_cast<uint32_t>(kNumRomBoards); ++b) {
+            mask |= static_cast<uint32_t>(boards_[b]->synth().activeChannelMask()) << (b * 8u);
+            for (uint32_t ch = 0; ch < 8u; ++ch)
+                voiceLevels_[b * 8u + ch].store(boards_[b]->synth().channelLevel(ch), std::memory_order_relaxed);
+        }
+        voiceMask_.store(mask, std::memory_order_relaxed);
+        sysexEnabled_.store(boards_[0]->sysexEnabled(), std::memory_order_relaxed);
+        midiRcvCh_.store(boards_[0]->midiRcvChannel(), std::memory_order_relaxed);
+        mode_.store(boards_[0]->currentMode(), std::memory_order_relaxed);
     }
     if (!useRom) {
         ledMask_.store(0x04u, std::memory_order_relaxed);
         voiceMask_.store(standalone_.activeChannelMask(), std::memory_order_relaxed);
-        for (uint32_t i = 0; i < 8; ++i)
+        for (uint32_t i = 0; i < static_cast<uint32_t>(kTotalVoices); ++i)
             voiceLevels_[i].store(standalone_.channelLevel(i), std::memory_order_relaxed);
         sysexEnabled_.store(true, std::memory_order_relaxed);
         midiRcvCh_.store(0x10u, std::memory_order_relaxed);
@@ -834,9 +1120,9 @@ void OpenAMTX81ZProcessor::publishAudioSnapshot(float peakL, float peakR, float 
     const juce::SpinLock::ScopedTryLockType sg(snapLock_);
     if (!sg.isLocked())
         return;
-    cachedLcd_ = useRom ? board_.lcd().snapshot() : standalone_.lcdSnapshot();
-    cachedVoice_ = useRom ? board_.readVoiceEditBuffer() : standalone_.currentVoice();
-    cachedEffects_ = useRom ? board_.readEffectSettings() : standalone_.currentEffects();
+    cachedLcd_ = useRom ? boards_[0]->lcd().snapshot() : standalone_.lcdSnapshot();
+    cachedVoice_ = useRom ? boards_[0]->readVoiceEditBuffer() : standalone_.currentVoice();
+    cachedEffects_ = useRom ? boards_[0]->readEffectSettings() : standalone_.currentEffects();
 }
 
 // Host automation and mapped CCs change the limiter mode on the audio thread.
@@ -1071,16 +1357,19 @@ bool OpenAMTX81ZProcessor::loadRomBytes(const uint8_t* data, size_t len, const j
     }
     {
         const juce::SpinLock::ScopedLockType guard(engineLock_);
-        board_.loadRom(data, len);
-        board_.initializeFactorySram();
-        board_.setTurboMidi(extSettings_.rt.turboMidi);
-        board_.powerOn(DiagBoot::None);
-        board_.finishBootGreeting();
+        for (auto& b : boards_) {
+            b->loadRom(data, len);
+            b->initializeFactorySram();
+            b->setTurboMidi(extSettings_.rt.turboMidi);
+            b->powerOn(DiagBoot::None);
+            b->finishBootGreeting();
+        }
+        clearRomVoiceRouting();
         if (currentBankIdx_ >= 0 && currentBankIdx_ < static_cast<int>(banks_.size())) {
             const auto& vb = banks_[static_cast<size_t>(currentBankIdx_)];
             const bool isHwBank = (currentBankIdx_ >= 1 && currentBankIdx_ <= 5 && currentSlotIdx_ < 32);
             if (!isHwBank && currentSlotIdx_ >= 0 && currentSlotIdx_ < static_cast<int>(vb.voices.size()))
-                board_.loadVoiceIntoEditBuffer(vb.voices[static_cast<size_t>(currentSlotIdx_)]);
+                romLoadVoice(vb.voices[static_cast<size_t>(currentSlotIdx_)]);
         }
         romLoaded_.store(true, std::memory_order_relaxed);
     }
@@ -1090,11 +1379,11 @@ bool OpenAMTX81ZProcessor::loadRomBytes(const uint8_t* data, size_t len, const j
         romPath_ = label.toStdString();
         romSha256_ = match.sha256;
         romCrcHex_ = formatHex32(match.crc32).toStdString();
-        cachedLcd_ = board_.lcd().snapshot();
-        cachedVoice_ = board_.readVoiceEditBuffer();
-        cachedEffects_ = board_.readEffectSettings();
+        cachedLcd_ = boards_[0]->lcd().snapshot();
+        cachedVoice_ = boards_[0]->readVoiceEditBuffer();
+        cachedEffects_ = boards_[0]->readEffectSettings();
         for (size_t i = 0; i < 24; ++i)
-            cachedPerfs_[i] = unpackPmem76(board_.saveSram().data() + (0x6E45 - 0x6000) + i * kPmemPerfSize);
+            cachedPerfs_[i] = unpackPmem76(boards_[0]->saveSram().data() + (0x6E45 - 0x6000) + i * kPmemPerfSize);
     }
     syncApvtsFromVoice(cachedVoice_, cachedEffects_);
     rebuildPatchManagerBanks();
@@ -1180,7 +1469,7 @@ bool OpenAMTX81ZProcessor::loadSysexOrDx7File(const juce::File& file, juce::Stri
         if (tx.voices.size() == 1) {
             const auto& v = tx.voices[0];
             const juce::SpinLock::ScopedLockType guard(engineLock_);
-            if (romLoaded_.load(std::memory_order_relaxed)) board_.loadVoiceIntoEditBuffer(v);
+            if (romLoaded_.load(std::memory_order_relaxed)) romLoadVoice(v);
             if (!romLoaded_.load(std::memory_order_relaxed)) standalone_.loadVoice(v, "U", 0);
             syncApvtsFromVoice(v, cachedEffects_);
             outMsg = "Loaded voice: " + juce::String(v.name()).trimEnd();
@@ -1228,15 +1517,20 @@ bool OpenAMTX81ZProcessor::exportCurrentVoiceSysex(const juce::File& dest) {
 void OpenAMTX81ZProcessor::rebootHardware(DiagBoot diag) {
     const juce::SpinLock::ScopedLockType guard(engineLock_);
     clearHeldNotes();
+    clearRomVoiceRouting();
     if (!romLoaded_.load(std::memory_order_relaxed)) {
         standalone_.reset();
         return;
     }
-    board_.powerOn(diag);
+    boards_[0]->powerOn(diag);
     if (diag == DiagBoot::None)
-        board_.finishBootGreeting();
+        boards_[0]->finishBootGreeting();
     if (diag != DiagBoot::None)
-        board_.runMilliseconds(600.0);
+        boards_[0]->runMilliseconds(600.0);
+    for (int b = 1; b < kNumRomBoards; ++b) {
+        boards_[static_cast<size_t>(b)]->powerOn(DiagBoot::None);
+        boards_[static_cast<size_t>(b)]->finishBootGreeting();
+    }
 }
 
 void OpenAMTX81ZProcessor::initCurrentVoice() {
@@ -1244,13 +1538,13 @@ void OpenAMTX81ZProcessor::initCurrentVoice() {
     const VoicePatch init = makeInitVoice();
     {
         const juce::SpinLock::ScopedLockType guard(engineLock_);
-        if (romLoaded_.load(std::memory_order_relaxed)) board_.loadVoiceIntoEditBuffer(init);
+        if (romLoaded_.load(std::memory_order_relaxed)) romLoadVoice(init);
         if (!romLoaded_.load(std::memory_order_relaxed)) standalone_.loadVoice(init, "I", 0);
     }
     {
         const juce::SpinLock::ScopedLockType sg(snapLock_);
         cachedVoice_ = init;
-        cachedLcd_ = romLoaded_.load(std::memory_order_relaxed) ? board_.lcd().snapshot() : standalone_.lcdSnapshot();
+        cachedLcd_ = romLoaded_.load(std::memory_order_relaxed) ? boards_[0]->lcd().snapshot() : standalone_.lcdSnapshot();
     }
     syncApvtsFromVoice(init, cachedEffects_);
     patchDirty_.store(true, std::memory_order_relaxed);
@@ -1259,8 +1553,10 @@ void OpenAMTX81ZProcessor::initCurrentVoice() {
 
 void OpenAMTX81ZProcessor::enableSysexNow() {
     const juce::SpinLock::ScopedLockType guard(engineLock_);
-    if (romLoaded_.load(std::memory_order_relaxed))
-        board_.writeSram(0x756C, 0x01);
+    if (romLoaded_.load(std::memory_order_relaxed)) {
+        for (auto& b : boards_)
+            b->writeSram(0x756C, 0x01);
+    }
     sysexEnabled_.store(true, std::memory_order_relaxed);
 }
 
@@ -1278,11 +1574,13 @@ bool OpenAMTX81ZProcessor::selectBankPatch(const juce::String& bankId, int slotI
             const bool useRom = romLoaded_.load(std::memory_order_relaxed);
             const bool isHwBank = (bi >= 1 && bi <= 5 && slotIndex < 32);
             if (useRom && isHwBank) {
-                board_.selectVoiceDirect(static_cast<int>((bi - 1) * 32) + slotIndex);
+                for (int b = 0; b < kNumRomBoards; ++b) {
+                    boards_[static_cast<size_t>(b)]->selectVoiceDirect(static_cast<int>((bi - 1) * 32) + slotIndex);
+                    wakeRomBoard(b, 0.5);
+                }
             }
-            if (useRom && !isHwBank) {
-                board_.loadVoiceIntoEditBuffer(v);
-            }
+            if (useRom && !isHwBank)
+                romLoadVoice(v);
             if (!useRom) {
                 static constexpr const char* kPrefix[6] = {"U", "I", "A", "B", "C", "D"};
                 const std::string tag = (bi < 6) ? kPrefix[bi] : "X";
@@ -1292,7 +1590,7 @@ bool OpenAMTX81ZProcessor::selectBankPatch(const juce::String& bankId, int slotI
         {
             const juce::SpinLock::ScopedLockType sg(snapLock_);
             cachedVoice_ = v;
-            cachedLcd_ = romLoaded_.load(std::memory_order_relaxed) ? board_.lcd().snapshot() : standalone_.lcdSnapshot();
+            cachedLcd_ = romLoaded_.load(std::memory_order_relaxed) ? boards_[0]->lcd().snapshot() : standalone_.lcdSnapshot();
         }
         syncApvtsFromVoice(v, cachedEffects_);
         patchDirty_.store(false, std::memory_order_relaxed);
@@ -1402,7 +1700,7 @@ void OpenAMTX81ZProcessor::applyPatchMemory(const juce::MemoryBlock& block) {
         std::memcpy(&e, p + kVcedSize + kAcedSize + 1, sizeof(EffectSettings));
     {
         const juce::SpinLock::ScopedLockType guard(engineLock_);
-        if (romLoaded_.load(std::memory_order_relaxed)) board_.loadVoiceIntoEditBuffer(v);
+        if (romLoaded_.load(std::memory_order_relaxed)) romLoadVoice(v);
         if (!romLoaded_.load(std::memory_order_relaxed)) {
             standalone_.loadVoice(v, "U", currentSlotIdx_);
             standalone_.setEffects(e);
@@ -1554,7 +1852,7 @@ void OpenAMTX81ZProcessor::getStateInformation(juce::MemoryBlock& destData) {
 
     {
         const juce::SpinLock::ScopedLockType guard(engineLock_);
-        const auto sram = board_.saveSram();
+        const auto sram = boards_[0]->saveSram();
         juce::MemoryBlock sramMb(sram.data(), sram.size());
         root->setAttribute("sram", sramMb.toBase64Encoding());
     }
@@ -1640,11 +1938,14 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
                 }
             }
             const juce::SpinLock::ScopedLockType guard(engineLock_);
-            board_.loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
-            // The image also holds the firmware's work RAM: boot again, as after a power cycle, so it resets that RAM.
-            board_.powerOn(DiagBoot::None);
-            board_.finishBootGreeting();
-            board_.writeSram(0x756C, 0x01); // Ensure SysEx remains responsive after restore.
+            for (auto& b : boards_) {
+                b->loadSram(static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+                // The image also holds the firmware's work RAM: boot again, as after a power cycle, so it resets that RAM.
+                b->powerOn(DiagBoot::None);
+                b->finishBootGreeting();
+                b->writeSram(0x756C, 0x01); // Ensure SysEx remains responsive after restore.
+            }
+            clearRomVoiceRouting();
         }
     }
     const auto editB64 = root->getStringAttribute("editPatch");
@@ -1657,14 +1958,14 @@ void OpenAMTX81ZProcessor::setStateInformation(const void* data, int sizeInBytes
     lastSession_.onExternalStateRestored();
 }
 
-void OpenAMTX81ZProcessor::setSnapshotShowcase(const VoicePatch& v, uint8_t ledMask, uint8_t voiceMask,
+void OpenAMTX81ZProcessor::setSnapshotShowcase(const VoicePatch& v, uint8_t ledMask, uint32_t voiceMask,
                                                int pitchBend14, int modWheel7, const std::vector<int>& heldNotes,
                                                bool freezeScope) {
     freezeScope_.store(freezeScope, std::memory_order_relaxed);
     ledMask_.store(ledMask, std::memory_order_relaxed);
     voiceMask_.store(voiceMask, std::memory_order_relaxed);
-    for (int i = 0; i < 8; ++i)
-        voiceLevels_[static_cast<size_t>(i)].store(((voiceMask & (1u << i)) != 0) ? static_cast<uint8_t>(92 - i * 8) : 0u,
+    for (int i = 0; i < kTotalVoices; ++i)
+        voiceLevels_[static_cast<size_t>(i)].store(((voiceMask & (1u << i)) != 0) ? static_cast<uint8_t>(92 - (i % 8) * 8) : 0u,
                                                    std::memory_order_relaxed);
     const bool anyVoice = (voiceMask != 0);
     peakL_.store(anyVoice ? (heldNotes.empty() ? 0.48f : 0.72f) : 0.0f, std::memory_order_relaxed);
@@ -1705,7 +2006,7 @@ UiSnapshot OpenAMTX81ZProcessor::readUiSnapshot() const {
     }
     s.ledMask = ledMask_.load(std::memory_order_relaxed);
     s.voiceMask = voiceMask_.load(std::memory_order_relaxed);
-    for (size_t i = 0; i < 8; ++i)
+    for (size_t i = 0; i < static_cast<size_t>(kTotalVoices); ++i)
         s.voiceLevels[i] = voiceLevels_[i].load(std::memory_order_relaxed);
     const int wp = scopeWritePos_ & 127;
     for (int i = 0; i < 128; ++i)
@@ -1751,7 +2052,7 @@ suite::HardwareRomInfo OpenAMTX81ZProcessor::buildHardwareRomInfo(std::function<
         info.crc32Hex = romCrcHex_;
         info.firmwareRevision = romVersion_;
     }
-    info.dspTelemetry = "HD63B03XP 1.79 MHz | YM2414 OPZ 55.93 kHz";
+    info.dspTelemetry = "3x HD63B03XP 1.79 MHz | 3x YM2414 OPZ 55.93 kHz (24 Voices)";
     info.onBrowseRom = std::move(onBrowse);
     return info;
 }

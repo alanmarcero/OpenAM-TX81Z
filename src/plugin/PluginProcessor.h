@@ -22,6 +22,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -40,8 +41,8 @@ struct UiSnapshot {
     EffectSettings effects{};
     std::array<PerformancePatch, 24> perfs{};
     uint8_t ledMask = 0x04;
-    uint8_t voiceMask = 0;
-    std::array<uint8_t, 8> voiceLevels{};
+    uint32_t voiceMask = 0;
+    std::array<uint8_t, 24> voiceLevels{};
     std::array<float, 128> scope{};
     float peakL = 0.0f;
     float peakR = 0.0f;
@@ -145,7 +146,7 @@ public:
     bool isKeyboardVisible() const { return keyboardVisible_.load(std::memory_order_relaxed); }
 
     // Headless snapshot helper for deterministic visual verification.
-    void setSnapshotShowcase(const VoicePatch& v, uint8_t ledMask, uint8_t voiceMask,
+    void setSnapshotShowcase(const VoicePatch& v, uint8_t ledMask, uint32_t voiceMask,
                              int pitchBend14, int modWheel7, const std::vector<int>& heldNotes,
                              bool freezeScope);
 
@@ -246,12 +247,33 @@ private:
     std::atomic<int> pendingStandaloneStep_{0};
     uint64_t lastSyncedVoiceHash_ = 0;
 
+    static constexpr int kNumRomBoards = 3;
+    static constexpr int kTotalVoices = 24;
+
+    void clearRomVoiceRouting();
+    void wakeRomBoard(int boardIdx, double seconds = 0.25);
+    void romLoadVoice(const VoicePatch& v);
+    void romRouteNoteOn(uint8_t ch, uint8_t note, uint8_t vel);
+    void romRouteNoteOff(uint8_t ch, uint8_t note);
+    void romBroadcastMidi(const uint8_t* data, size_t len);
+    void romBroadcastCc(uint8_t ch, uint8_t cc, uint8_t val);
+    void romBroadcastParam(uint8_t group, uint8_t param, uint8_t value);
+
     mutable juce::SpinLock engineLock_;
-    TX81ZBoard board_;
+    std::array<std::unique_ptr<TX81ZBoard>, kNumRomBoards> boards_;
     TX81ZStandaloneEngine standalone_;
     double sampleRate_ = 48000.0;
     std::vector<float> scratchL_;
     std::vector<float> scratchR_;
+    std::vector<float> boardScratchL_;
+    std::vector<float> boardScratchR_;
+    std::array<std::array<int8_t, 128>, 16> romNoteBoard_{};
+    std::array<std::array<uint8_t, 128>, 16> romNoteState_{};
+    std::array<bool, 16> romSustainDown_{};
+    std::array<int, kNumRomBoards> romBoardHeld_{};
+    std::array<int, kNumRomBoards> romBoardSustained_{};
+    std::array<int, kNumRomBoards> romBoardWakeSamples_{};
+    int nextRomBoard_ = 0;
     juce::MidiBuffer deferredMidi_;
     bool bypassReleaseQueued_ = false;
 
@@ -265,8 +287,8 @@ private:
     std::atomic<uint64_t> heldNotesLo_{0};
     std::atomic<uint64_t> heldNotesHi_{0};
     std::atomic<uint8_t> ledMask_{0x04};
-    std::atomic<uint8_t> voiceMask_{0};
-    std::array<std::atomic<uint8_t>, 8> voiceLevels_{};
+    std::atomic<uint32_t> voiceMask_{0};
+    std::array<std::atomic<uint8_t>, kTotalVoices> voiceLevels_{};
     std::atomic<float> peakL_{0.0f};
     std::atomic<float> peakR_{0.0f};
     std::atomic<float> cpuPct_{0.0f};

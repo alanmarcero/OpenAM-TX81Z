@@ -532,6 +532,22 @@ uint8_t TX81ZBoard::midiTxChannelForSysex() const {
     return (rcv < 16u) ? rcv : 0u;
 }
 
+bool TX81ZBoard::isSingleMonoMode() const {
+    if ((currentMode() & 0x04u) != 0u)
+        return false;
+    return (shownEditByte(kQueuedVced + 63u, readSram(static_cast<uint16_t>(kSramVcedEdit + 63u))) & 1u) != 0u;
+}
+
+bool TX81ZBoard::hasPendingWork() const {
+    if (!romLoaded_)
+        return false;
+    if (midiHead_ != midiTail_ || paramsToSend_.any() || switchDownMask_ != 0u)
+        return true;
+    const int readAddr = (cpu_.readInternalRam(0xB6) << 8) | cpu_.readInternalRam(0xB7);
+    const int writeAddr = (cpu_.readInternalRam(0xBA) << 8) | cpu_.readInternalRam(0xBB);
+    return readAddr != writeAddr;
+}
+
 VoicePatch TX81ZBoard::readVoiceEditBuffer() const {
     VoicePatch v = makeInitVoice();
     std::memcpy(v.vced.data(), sram_.data() + (kSramVcedEdit - SRAM_BASE), 87);

@@ -81,19 +81,29 @@ TX81ZStandaloneEngine::TX81ZStandaloneEngine() {
     reset();
 }
 
+void TX81ZStandaloneEngine::setAuthenticDac(bool on) {
+    for (auto& synth : synths_)
+        synth.setAuthenticDac(on);
+}
+
 void TX81ZStandaloneEngine::reset() {
-    synth_.reset();
-    // Enable $30.0 mono routing (both L+R active) so standalone patches play centered.
-    synth_.writeAddress(0x0A);
-    synth_.writeData(0x04);
-    synth_.writeAddress(0x15);
-    synth_.writeData(0x01);
-    for (int ch = 0; ch < kNumVoices; ++ch) {
-        synth_.writeAddress(static_cast<uint8_t>(0x30 + ch));
-        synth_.writeData(0x01);
+    histL_.fill(0.0f);
+    histR_.fill(0.0f);
+    resampFrac_ = 0.0;
+    for (auto& synth : synths_) {
+        synth.reset();
+        // Enable $30.0 mono routing (both L+R active) so standalone patches play centered.
+        synth.writeAddress(0x0A);
+        synth.writeData(0x04);
+        synth.writeAddress(0x15);
+        synth.writeData(0x01);
+        for (int ch = 0; ch < kVoicesPerChip; ++ch) {
+            synth.writeAddress(static_cast<uint8_t>(0x30 + ch));
+            synth.writeData(0x01);
+        }
+        synth.writeAddress(0x15);
+        synth.writeData(0x00);
     }
-    synth_.writeAddress(0x15);
-    synth_.writeData(0x00);
 
     for (auto& v : voices_)
         v = VoiceSlot{};
@@ -122,37 +132,44 @@ void TX81ZStandaloneEngine::loadVoice(const VoicePatch& v, const std::string& ba
 }
 
 void TX81ZStandaloneEngine::uploadGlobalLfo() {
-    synth_.writeAddress(0x18);
-    synth_.writeData(lfsToOpzLfrq(voice_.vced[54]));
-
+    const uint8_t lfrq = lfsToOpzLfrq(voice_.vced[54]);
     const int mod = std::max<int>(modWheel_, aftertouch_);
     const int amd = std::clamp(static_cast<int>(voice_.vced[57])
                              + (mod * static_cast<int>(voice_.vced[72])) / 127, 0, 99);
     const int pmd = std::clamp(static_cast<int>(voice_.vced[56])
                              + (mod * static_cast<int>(voice_.vced[71])) / 127, 0, 99);
-    synth_.writeAddress(0x19);
-    synth_.writeData(static_cast<uint8_t>((amd * 127) / 99));
-    synth_.writeAddress(0x19);
-    synth_.writeData(static_cast<uint8_t>(0x80 | ((pmd * 127) / 99)));
-    synth_.writeAddress(0x1B);
-    synth_.writeData(voice_.vced[59] & 0x03u);
+    const uint8_t amReg = static_cast<uint8_t>((amd * 127) / 99);
+    const uint8_t pmReg = static_cast<uint8_t>(0x80 | ((pmd * 127) / 99));
+    const uint8_t waveReg = voice_.vced[59] & 0x03u;
+    for (auto& synth : synths_) {
+        synth.writeAddress(0x18);
+        synth.writeData(lfrq);
+        synth.writeAddress(0x19);
+        synth.writeData(amReg);
+        synth.writeAddress(0x19);
+        synth.writeData(pmReg);
+        synth.writeAddress(0x1B);
+        synth.writeData(waveReg);
+    }
 }
 
 void TX81ZStandaloneEngine::uploadChannelPatch(int ch, uint8_t velocity) {
+    auto& synth = synths_[static_cast<size_t>(ch / kVoicesPerChip)];
+    const int localCh = ch % kVoicesPerChip;
     const uint8_t alg = voice_.vced[52] & 0x07u;
     const uint8_t fbl = voice_.vced[53] & 0x07u;
-    synth_.writeAddress(static_cast<uint8_t>(0x20 + ch));
-    synth_.writeData(static_cast<uint8_t>((fbl << 3) | alg));
+    synth.writeAddress(static_cast<uint8_t>(0x20 + localCh));
+    synth.writeData(static_cast<uint8_t>((fbl << 3) | alg));
 
     const uint8_t pms = voice_.vced[60] & 0x07u;
     const uint8_t ams = voice_.vced[61] & 0x03u;
-    synth_.writeAddress(static_cast<uint8_t>(0x38 + ch));
-    synth_.writeData(static_cast<uint8_t>((pms << 4) | ams));
+    synth.writeAddress(static_cast<uint8_t>(0x38 + localCh));
+    synth.writeData(static_cast<uint8_t>((pms << 4) | ams));
 
     for (int op = 0; op < 4; ++op) {
         const size_t d = static_cast<size_t>(op * 13);
         const size_t a = static_cast<size_t>(op * 5);
-        const uint8_t slot = static_cast<uint8_t>(kWireToOpzOffset[op] + ch);
+        const uint8_t slot = static_cast<uint8_t>(kWireToOpzOffset[op] + localCh);
         const uint8_t ar = voice_.vced[d + 0] & 0x1Fu;
         const uint8_t d1r = voice_.vced[d + 1] & 0x1Fu;
         const uint8_t d2r = voice_.vced[d + 2] & 0x1Fu;
@@ -178,32 +195,34 @@ void TX81ZStandaloneEngine::uploadChannelPatch(int ch, uint8_t velocity) {
             ? static_cast<uint8_t>(((fixrg << 4) + crs) & 0x7Fu)
             : static_cast<uint8_t>(((encodeDt1(det) & 0x07u) << 4) | (dt2Mul & 0x0Fu));
 
-        synth_.writeAddress(static_cast<uint8_t>(0x40 + slot));
-        synth_.writeData(reg40);
-        synth_.writeAddress(static_cast<uint8_t>(0x40 + slot));
-        synth_.writeData(static_cast<uint8_t>(0x80u | (osw << 4) | fine));
+        synth.writeAddress(static_cast<uint8_t>(0x40 + slot));
+        synth.writeData(reg40);
+        synth.writeAddress(static_cast<uint8_t>(0x40 + slot));
+        synth.writeData(static_cast<uint8_t>(0x80u | (osw << 4) | fine));
 
         const int carrierTl = ((kCarrierSlots[alg] >> op) & 1u) != 0 ? kCarrierTl[alg] : 0;
-        synth_.writeAddress(static_cast<uint8_t>(0x60 + slot));
-        synth_.writeData(static_cast<uint8_t>(std::min(outLevelToTl(out, velocity, kvs) + carrierTl, 127)));
+        synth.writeAddress(static_cast<uint8_t>(0x60 + slot));
+        synth.writeData(static_cast<uint8_t>(std::min(outLevelToTl(out, velocity, kvs) + carrierTl, 127)));
 
-        synth_.writeAddress(static_cast<uint8_t>(0x80 + slot));
-        synth_.writeData(static_cast<uint8_t>((rs << 6) | (fix << 5) | ar));
+        synth.writeAddress(static_cast<uint8_t>(0x80 + slot));
+        synth.writeData(static_cast<uint8_t>((rs << 6) | (fix << 5) | ar));
 
-        synth_.writeAddress(static_cast<uint8_t>(0xA0 + slot));
-        synth_.writeData(static_cast<uint8_t>((ame << 7) | d1r));
+        synth.writeAddress(static_cast<uint8_t>(0xA0 + slot));
+        synth.writeData(static_cast<uint8_t>((ame << 7) | d1r));
 
-        synth_.writeAddress(static_cast<uint8_t>(0xC0 + slot));
-        synth_.writeData(static_cast<uint8_t>((dt2 << 6) | d2r));
-        synth_.writeAddress(static_cast<uint8_t>(0xC0 + slot));
-        synth_.writeData(static_cast<uint8_t>(0x20u | (egsft << 6) | rev));
+        synth.writeAddress(static_cast<uint8_t>(0xC0 + slot));
+        synth.writeData(static_cast<uint8_t>((dt2 << 6) | d2r));
+        synth.writeAddress(static_cast<uint8_t>(0xC0 + slot));
+        synth.writeData(static_cast<uint8_t>(0x20u | (egsft << 6) | rev));
 
-        synth_.writeAddress(static_cast<uint8_t>(0xE0 + slot));
-        synth_.writeData(static_cast<uint8_t>(((15u - d1l) << 4) | rr));
+        synth.writeAddress(static_cast<uint8_t>(0xE0 + slot));
+        synth.writeData(static_cast<uint8_t>(((15u - d1l) << 4) | rr));
     }
 }
 
 void TX81ZStandaloneEngine::uploadChannelPitch(int ch, float midiSemi) {
+    auto& synth = synths_[static_cast<size_t>(ch / kVoicesPerChip)];
+    const int localCh = ch % kVoicesPerChip;
     const float trps = static_cast<float>(static_cast<int>(voice_.vced[62]) - 24);
     const float pbr = static_cast<float>(voice_.vced[64]);
     const float bend = (static_cast<float>(pitchBend14_ - 8192) / 8192.0f) * pbr;
@@ -215,23 +234,26 @@ void TX81ZStandaloneEngine::uploadChannelPitch(int ch, float midiSemi) {
     const uint8_t kc = static_cast<uint8_t>((oct << 4) | kSemiToKcNibble[std::clamp(semi, 0, 11)]);
     const uint8_t kf = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(frac * 64.0f)), 0, 63) << 2);
 
-    synth_.writeAddress(static_cast<uint8_t>(0x28 + ch));
-    synth_.writeData(kc);
-    synth_.writeAddress(static_cast<uint8_t>(0x30 + ch));
-    synth_.writeData(kf);
+    synth.writeAddress(static_cast<uint8_t>(0x28 + localCh));
+    synth.writeData(kc);
+    synth.writeAddress(static_cast<uint8_t>(0x30 + localCh));
+    synth.writeData(kf);
 }
 
 void TX81ZStandaloneEngine::keyOnChannel(int ch) {
+    auto& synth = synths_[static_cast<size_t>(ch / kVoicesPerChip)];
+    const uint8_t localCh = static_cast<uint8_t>(ch % kVoicesPerChip);
     const uint8_t mask = encodeOpzKeyMask(voice_.opEnableMask);
-    synth_.writeAddress(0x08);
-    synth_.writeData(static_cast<uint8_t>(ch & 0x07));
-    synth_.writeAddress(0x08);
-    synth_.writeData(static_cast<uint8_t>((mask << 3) | (ch & 0x07)));
+    synth.writeAddress(0x08);
+    synth.writeData(localCh);
+    synth.writeAddress(0x08);
+    synth.writeData(static_cast<uint8_t>((mask << 3) | localCh));
 }
 
 void TX81ZStandaloneEngine::keyOffChannel(int ch) {
-    synth_.writeAddress(0x08);
-    synth_.writeData(static_cast<uint8_t>(ch & 0x07));
+    auto& synth = synths_[static_cast<size_t>(ch / kVoicesPerChip)];
+    synth.writeAddress(0x08);
+    synth.writeData(static_cast<uint8_t>(ch % kVoicesPerChip));
 }
 
 int TX81ZStandaloneEngine::allocateVoice(uint8_t note) {
@@ -248,7 +270,7 @@ int TX81ZStandaloneEngine::allocateVoice(uint8_t note) {
         const auto& v = voices_[static_cast<size_t>(i)];
         if (v.active || v.sustained)
             continue;
-        const uint8_t level = synth_.channelLevel(static_cast<uint32_t>(i));
+        const uint8_t level = channelLevel(static_cast<uint32_t>(i));
         if (level < bestLevel || (level == bestLevel && v.age < bestAge)) {
             bestLevel = level;
             bestAge = v.age;
@@ -273,10 +295,12 @@ void TX81ZStandaloneEngine::noteOn(uint8_t note, uint8_t velocity) {
         return;
     }
     if ((voice_.vced[58] & 1u) != 0) {
-        synth_.writeAddress(0x01);
-        synth_.writeData(0x02);
-        synth_.writeAddress(0x01);
-        synth_.writeData(0x00);
+        for (auto& synth : synths_) {
+            synth.writeAddress(0x01);
+            synth.writeData(0x02);
+            synth.writeAddress(0x01);
+            synth.writeData(0x00);
+        }
     }
     const int ch = allocateVoice(note);
     auto& slot = voices_[static_cast<size_t>(ch)];
@@ -370,8 +394,9 @@ void TX81ZStandaloneEngine::applyParamChange(uint8_t group, uint8_t param, uint8
             for (int ch = 0; ch < kNumVoices; ++ch) {
                 if (voices_[static_cast<size_t>(ch)].active) {
                     const uint8_t mask = encodeOpzKeyMask(voice_.opEnableMask);
-                    synth_.writeAddress(0x08);
-                    synth_.writeData(static_cast<uint8_t>((mask << 3) | (ch & 0x07)));
+                    auto& synth = synths_[static_cast<size_t>(ch / kVoicesPerChip)];
+                    synth.writeAddress(0x08);
+                    synth.writeData(static_cast<uint8_t>((mask << 3) | (ch % kVoicesPerChip)));
                 }
             }
             return;
@@ -470,11 +495,49 @@ void TX81ZStandaloneEngine::stepControl() {
 }
 
 void TX81ZStandaloneEngine::processAudio(float* outL, float* outR, int numSamples, double sampleRate) {
+    const double safeRate = (sampleRate > 8000.0) ? sampleRate : 8000.0;
+    const double step = Ym2414Synth::NATIVE_RATE_HZ / safeRate;
     for (int i = 0; i < numSamples; ++i) {
-        synth_.renderHostFrame(sampleRate, outL[i], outR[i], [this]() {
+        resampFrac_ += step;
+        while (resampFrac_ >= 1.0) {
+            resampFrac_ -= 1.0;
             stepControl();
-        });
+            float nl = 0.0f;
+            float nr = 0.0f;
+            for (int c = 0; c < kNumChips; ++c) {
+                bool active = (c == 0) || (synths_[static_cast<size_t>(c)].activeChannelMask() != 0u);
+                for (int v = 0; !active && v < kVoicesPerChip; ++v) {
+                    const auto& slot = voices_[static_cast<size_t>(c * kVoicesPerChip + v)];
+                    active = slot.active || slot.sustained;
+                }
+                if (!active)
+                    continue;
+                float cl = 0.0f;
+                float cr = 0.0f;
+                synths_[static_cast<size_t>(c)].generateNative(cl, cr);
+                nl += cl;
+                nr += cr;
+            }
+            histL_[0] = histL_[1]; histL_[1] = histL_[2]; histL_[2] = histL_[3]; histL_[3] = nl;
+            histR_[0] = histR_[1]; histR_[1] = histR_[2]; histR_[2] = histR_[3]; histR_[3] = nr;
+        }
+        const float t = static_cast<float>(resampFrac_);
+        outL[i] = Ym2414Synth::hermite(histL_[0], histL_[1], histL_[2], histL_[3], t);
+        outR[i] = Ym2414Synth::hermite(histR_[0], histR_[1], histR_[2], histR_[3], t);
     }
+}
+
+uint32_t TX81ZStandaloneEngine::activeChannelMask() const {
+    uint32_t mask = 0;
+    for (int c = 0; c < kNumChips; ++c)
+        mask |= static_cast<uint32_t>(synths_[static_cast<size_t>(c)].activeChannelMask()) << (c * kVoicesPerChip);
+    return mask;
+}
+
+uint8_t TX81ZStandaloneEngine::channelLevel(uint32_t ch) const {
+    if (ch >= static_cast<uint32_t>(kNumVoices))
+        return 0;
+    return synths_[ch / kVoicesPerChip].channelLevel(ch % kVoicesPerChip);
 }
 
 HD44780::Snapshot TX81ZStandaloneEngine::lcdSnapshot() const {

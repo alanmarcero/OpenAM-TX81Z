@@ -270,12 +270,41 @@ void testOpzFixedFreqAndEgShift() {
     eng.processAudio(holdL.data(), holdR.data(), kWin * 5, 48000.0);
     eng.noteOff(64);
     eng.processAudio(winL.data(), winR.data(), kWin, 48000.0);
-    const uint8_t preMask = eng.activeChannelMask();
-    eng.noteOn(72, 100); // Must allocate one of the 7 silent channels, keeping the releasing channel alive
+    const uint32_t preMask = eng.activeChannelMask();
+    eng.noteOn(72, 100); // Must allocate one of the silent channels, keeping the releasing channel alive
     eng.processAudio(winL.data(), winR.data(), kWin, 48000.0);
-    const uint8_t postMask = eng.activeChannelMask();
+    const uint32_t postMask = eng.activeChannelMask();
     check(preMask != 0u && (postMask & preMask) == preMask && postMask != preMask,
           "TX81ZStandaloneEngine allocateVoice preserves ringing release tail when silent channels exist");
+}
+
+void testStandalone24VoicePolyphony() {
+    tx81z::TX81ZStandaloneEngine eng;
+    eng.setAuthenticDac(false);
+    eng.loadVoice(tx81z::makeInitVoice(), "INT", 0);
+
+    for (uint8_t n = 48; n < 72; ++n)
+        eng.noteOn(n, 100);
+    std::vector<float> outL(1024, 0.0f), outR(1024, 0.0f);
+    eng.processAudio(outL.data(), outR.data(), 1024, 48000.0);
+
+    float peak = 0.0f;
+    bool allFinite = true;
+    for (size_t i = 0; i < outL.size(); ++i) {
+        if (!std::isfinite(outL[i]) || !std::isfinite(outR[i]))
+            allFinite = false;
+        peak = std::max(peak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+    }
+    check(eng.heldNoteCount() == 24, "TX81ZStandaloneEngine holds 24 simultaneous notes without stealing");
+    check(eng.activeChannelMask() == 0x00FFFFFFu, "All 24 standalone OPZ voices are active simultaneously");
+    check(allFinite && peak > 0.1f, "24 simultaneous standalone notes produce finite non-silent audio");
+
+    for (uint8_t n = 48; n < 72; ++n)
+        eng.noteOff(n);
+    std::vector<float> drainL(48000, 0.0f), drainR(48000, 0.0f);
+    eng.processAudio(drainL.data(), drainR.data(), 48000, 48000.0);
+    check(eng.heldNoteCount() == 0 && eng.activeChannelMask() == 0u,
+          "Releasing all 24 standalone notes silences every voice");
 }
 
 void testSafetyLimiterSoftClipKnee() {
@@ -300,6 +329,7 @@ void testSafetyLimiterSoftClipKnee() {
 int main() {
     testCpuPrimitives();
     testOpzFixedFreqAndEgShift();
+    testStandalone24VoicePolyphony();
     testSafetyLimiterSoftClipKnee();
 
     const auto rom = loadV16Rom();

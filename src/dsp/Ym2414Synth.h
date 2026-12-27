@@ -39,6 +39,7 @@ public:
     bool irqAsserted() const { return irqAsserted_; }
     uint8_t activeChannelMask() const { return chip_.active_channel_mask(); }
     uint8_t channelLevel(uint32_t ch) const { return chip_.channel_level(ch); }
+    static float hermite(float xm1, float x0, float x1, float x2, float t);
 
     // Zero-alloc cubic Hermite resampled frame at host sample rate.
     template <typename Fn>
@@ -66,8 +67,6 @@ private:
     void ymfm_set_busy_end(uint32_t clocks) override;
     bool ymfm_is_busy() override;
     void ymfm_update_irq(bool asserted) override;
-
-    static float hermite(float xm1, float x0, float x1, float x2, float t);
 
     ymfm::ym2414 chip_;
     IrqCallback irqCb_;

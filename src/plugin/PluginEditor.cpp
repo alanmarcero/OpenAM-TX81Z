@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace tx81z {
@@ -16,12 +17,6 @@ constexpr std::array<QwertyKey, 25> kQwertyMap {{
     {'5', 66}, {'T', 67}, {'6', 68}, {'Y', 69}, {'7', 70}, {'U', 71},
     {'I', 72}
 }};
-
-int popcount8(uint8_t v) {
-    int n = 0;
-    while (v != 0) { n += (v & 1); v >>= 1; }
-    return n;
-}
 
 } // namespace
 
@@ -430,7 +425,7 @@ void OpenAMTX81ZEditor::refreshFromProcessorNow() {
     toolbar_.setMasterState(vol, lim, proc_.midiCc().isLocked("master_vol"));
     toolbar_.setPostFxActive(proc_.extendedSettings().rt.postFx.enabled);
     toolbar_.setKeyboardVisibleState(kbVisible_);
-    toolbar_.updateTelemetry(snap.peakL, snap.peakR, snap.grDb, snap.clipped, popcount8(snap.voiceMask), snap.cpuPct);
+    toolbar_.updateTelemetry(snap.peakL, snap.peakR, snap.grDb, snap.clipped, std::popcount(snap.voiceMask), snap.cpuPct);
 
     faceplate_.setState(snap.lcd, snap.ledMask, powerOn_);
 

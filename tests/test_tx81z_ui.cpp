@@ -974,6 +974,63 @@ int main() {
         deck.mouseUp(mk({-20.0f, -20.0f}, juce::ModifierKeys::leftButtonModifier, false));
     }
 
+    // 33. 24-voice polyphony in both Standalone and stacked 3-board Hardware ROM modes (plus Mono mode routing).
+    {
+        auto verify24Voices = [](tx81z::OpenAMTX81ZProcessor& p, const char* label) {
+            p.initCurrentVoice();
+            juce::MidiBuffer none;
+            // Let the TX81Z firmware finish its "MIDI Received!" banner after the VCED/ACED bulk dump.
+            for (int b = 0; b < 94; ++b)
+                renderPeak(p, none);
+
+            juce::MidiBuffer on;
+            for (int n = 48; n < 72; ++n)
+                on.addEvent(juce::MidiMessage::noteOn(1, n, static_cast<juce::uint8>(100)), 0);
+            float peak = renderPeak(p, on);
+            for (int b = 0; b < 12; ++b)
+                peak = std::max(peak, renderPeak(p, none));
+            const auto snap = p.readUiSnapshot();
+            std::printf("24-voice (%s, rom=%d): voiceMask=0x%06X peak=%.4f\n",
+                        label, snap.romLoaded ? 1 : 0, snap.voiceMask, peak);
+            check(snap.voiceMask == 0x00FFFFFFu && std::isfinite(peak) && peak > 0.05f, label);
+
+            juce::MidiBuffer off;
+            for (int n = 48; n < 72; ++n)
+                off.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+            renderPeak(p, off);
+            const float afterRelease = releasedPeak(p);
+            check(afterRelease < 1.0e-4f && p.readUiSnapshot().voiceMask == 0u,
+                  "Releasing all 24 notes leaves zero stuck voices");
+        };
+
+        tx81z::OpenAMTX81ZProcessor polyProc;
+        polyProc.prepareToPlay(48000.0, 512);
+        verify24Voices(polyProc, "Processor 24-voice polyphony");
+
+        if (std::filesystem::exists(romZip)) {
+            juce::String msg;
+            tx81z::OpenAMTX81ZProcessor polyRom;
+            polyRom.prepareToPlay(48000.0, 512);
+            check(polyRom.loadRomFile(juce::File(romZip.string()), msg), "v1.6 ROM loads for 24-voice check");
+            verify24Voices(polyRom, "Hardware ROM 3-board 24-voice polyphony");
+
+            auto* monoParam = polyRom.apvts().getParameter("poly_mono");
+            monoParam->setValueNotifyingHost(1.0f);
+            juce::MidiBuffer none;
+            for (int b = 0; b < 12; ++b)
+                renderPeak(polyRom, none);
+            juce::MidiBuffer monoChord;
+            monoChord.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+            monoChord.addEvent(juce::MidiMessage::noteOn(1, 64, static_cast<juce::uint8>(100)), 16);
+            renderPeak(polyRom, monoChord);
+            for (int b = 0; b < 6; ++b)
+                renderPeak(polyRom, none);
+            const uint32_t monoMask = polyRom.readUiSnapshot().voiceMask;
+            check((monoMask & 0xFFu) != 0u && (monoMask & ~0xFFu) == 0u,
+                  "Hardware ROM Mono mode routes notes solely to primary board 0");
+        }
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

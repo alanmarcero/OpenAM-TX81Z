@@ -36,7 +36,7 @@ void SideBay::setHoverReadout(const juce::String& label, const juce::String& val
 
 void SideBay::updateState(const VoicePatch& voice, const EffectSettings& effects,
                           const std::array<PerformancePatch, 24>& perfs, int selectedOpMask,
-                          uint8_t voiceMask, const std::array<uint8_t, 8>& voiceLevels,
+                          uint32_t voiceMask, const std::array<uint8_t, 24>& voiceLevels,
                           const std::array<float, 128>& scope) {
     const int safeMask = (selectedOpMask & 0x0F) != 0 ? (selectedOpMask & 0x0F) : 0x01;
     bool changed = (voice.vced != voice_.vced) || (voice.aced != voice_.aced)
@@ -349,19 +349,22 @@ void SideBay::drawTelemetry(juce::Graphics& g, juce::Rectangle<float> box) const
     g.setColour(juce::Colour(0xff2c3038));
     g.drawRoundedRectangle(box, 3.0f, 1.0f);
 
-    // Left half: 8-voice YM2414 12-segment LED ladder meters.
-    const auto left = box.withWidth(box.getWidth() * 0.44f).reduced(8.0f, 6.0f);
+    // Left half: 24-voice (3x8) YM2414 12-segment LED ladder meters.
+    const auto left = box.withWidth(box.getWidth() * 0.48f).reduced(8.0f, 6.0f);
     g.setColour(juce::Colour(0xff8e95a2));
     g.setFont(fonts.semiCondBold(9.5f));
-    g.drawText("YM2414 8-VOICE TELEMETRY", left.withHeight(12.0f), juce::Justification::centredLeft);
+    g.drawText("YM2414 24-VOICE TELEMETRY", left.withHeight(12.0f), juce::Justification::centredLeft);
     const auto bars = left.withTrimmedTop(16.0f).withTrimmedBottom(12.0f);
-    const float bw = (bars.getWidth() - 21.0f) / 8.0f;
+    constexpr float kColGap = 1.5f;
+    constexpr float kGroupGap = 4.5f;
+    const float bw = (bars.getWidth() - 21.0f * kColGap - 2.0f * kGroupGap) / 24.0f;
     constexpr int kSegs = 12;
     const float segGap = 1.6f;
     const float segH = (bars.getHeight() - segGap * static_cast<float>(kSegs - 1)) / static_cast<float>(kSegs);
-    for (int i = 0; i < 8; ++i) {
-        const float cx = bars.getX() + static_cast<float>(i) * (bw + 3.0f);
-        const bool act = (voiceMask_ & (1u << i)) != 0;
+    for (int i = 0; i < 24; ++i) {
+        const int grp = i / 8;
+        const float cx = bars.getX() + static_cast<float>(i) * (bw + kColGap) + static_cast<float>(grp) * (kGroupGap - kColGap);
+        const bool act = (voiceMask_ & (1u << i)) != 0u;
         const float lvl = std::clamp(static_cast<float>(voiceLevels_[static_cast<size_t>(i)]) / 127.0f, 0.0f, 1.0f);
         const int litSegs = act ? static_cast<int>(std::ceil(lvl * static_cast<float>(kSegs))) : 0;
         for (int s = 0; s < kSegs; ++s) {
@@ -371,16 +374,22 @@ void SideBay::drawTelemetry(juce::Graphics& g, juce::Rectangle<float> box) const
                                      : (s >= 8)  ? juce::Colour(0xffe8a832)
                                                  : juce::Colour(0xffc2d64c);
             g.setColour(lit ? onCol : juce::Colour(0xff181b19));
-            g.fillRoundedRectangle(cx, sy, bw, segH, 0.9f);
+            g.fillRoundedRectangle(cx, sy, bw, segH, 0.8f);
         }
-        g.setColour(act ? juce::Colour(0xffd9e468) : juce::Colour(0xff5a606c));
-        g.setFont(fonts.mono(8.5f));
-        g.drawText(juce::String(i + 1), static_cast<int>(cx), static_cast<int>(bars.getBottom() + 1.0f),
-                   static_cast<int>(bw), 11, juce::Justification::centred);
+    }
+    static constexpr const char* kGroupLabels[3] = {"1-8", "9-16", "17-24"};
+    const float grpW = 8.0f * bw + 7.0f * kColGap;
+    g.setFont(fonts.mono(8.5f));
+    for (int grp = 0; grp < 3; ++grp) {
+        const float gx = bars.getX() + static_cast<float>(grp) * (grpW + kGroupGap);
+        const bool grpAct = ((voiceMask_ >> (grp * 8)) & 0xFFu) != 0u;
+        g.setColour(grpAct ? juce::Colour(0xffd9e468) : juce::Colour(0xff5a606c));
+        g.drawText(kGroupLabels[grp], static_cast<int>(gx), static_cast<int>(bars.getBottom() + 1.0f),
+                   static_cast<int>(grpW), 11, juce::Justification::centred);
     }
 
     // Right half: phosphor oscilloscope with graticule & dual-stroke glow trace.
-    const auto right = box.withTrimmedLeft(box.getWidth() * 0.46f).reduced(8.0f, 6.0f);
+    const auto right = box.withTrimmedLeft(box.getWidth() * 0.49f).reduced(8.0f, 6.0f);
     juce::ColourGradient crt(juce::Colour(0xff0d120a), right.getCentreX(), right.getCentreY(),
                              juce::Colour(0xff080a07), right.getX(), right.getY(), true);
     g.setGradientFill(crt);
@@ -661,7 +670,7 @@ void SideBay::paint(juce::Graphics& g) {
     drawOperatorStrips(g, opBox);
     area.removeFromTop(10.0f);
 
-    // 8-voice telemetry + oscilloscope.
+    // 24-voice telemetry + oscilloscope.
     drawTelemetry(g, area);
 }
 

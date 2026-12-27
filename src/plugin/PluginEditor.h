@@ -32,8 +32,9 @@ public:
     static constexpr int kPerfDeckH = 148;
     static constexpr int kBottomPadH = 8;
     static constexpr int kDtDeckH = 550;
-    static constexpr int kCompactH = kToolbarH + kFaceplateH + kToolRowH + kPerfDeckH + kBottomPadH; // 360
-    static constexpr int kExpandedH = kCompactH + kDtDeckH;                                          // 910
+    static constexpr int kFooterH = 20;
+    static constexpr int kCompactH = kToolbarH + kFaceplateH + kToolRowH + kPerfDeckH + kBottomPadH + kFooterH; // 380
+    static constexpr int kExpandedH = kCompactH + kDtDeckH;                                                      // 930
 
     explicit OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor);
     ~OpenAMTX81ZEditor() override;

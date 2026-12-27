@@ -225,7 +225,7 @@ void OpenAMTX81ZEditor::stylePillButton(juce::TextButton& b, juce::Colour bg, ju
 }
 
 int OpenAMTX81ZEditor::currentLogicalHeight() const noexcept {
-    int h = kToolbarH + kFaceplateH + kToolRowH + kBottomPadH;
+    int h = kToolbarH + kFaceplateH + kToolRowH + kBottomPadH + kFooterH;
     if (kbVisible_) h += kPerfDeckH;
     if (dt81zExpanded_) h += kDtDeckH;
     return h;
@@ -288,8 +288,8 @@ void OpenAMTX81ZEditor::applyZoomScale(float scale) {
 }
 
 void OpenAMTX81ZEditor::layoutStage() {
-    const int lh = currentLogicalHeight();
-    stage_.setBounds(0, 0, kLogicalW, lh);
+    const int contentH = currentLogicalHeight() - kFooterH;
+    stage_.setBounds(0, 0, kLogicalW, contentH);
     stage_.dtExpanded = dt81zExpanded_;
 
     toolbar_.setBounds(0, 0, kLogicalW, kToolbarH);
@@ -370,8 +370,12 @@ void OpenAMTX81ZEditor::layoutStage() {
     if (settings_ != nullptr && settings_->isVisible())
         fitOverlay(*settings_, 120, 30, 740, 436);
 
-    const float s = static_cast<float>(getWidth()) / static_cast<float>(kLogicalW);
-    stage_.setTransform(juce::AffineTransform::scale(s));
+    const auto contentArea = getLocalBounds().withTrimmedBottom(kFooterH);
+    const float scaleX = static_cast<float>(contentArea.getWidth()) / static_cast<float>(kLogicalW);
+    const float scaleY = static_cast<float>(contentArea.getHeight()) / static_cast<float>(contentH);
+    const float scale = std::max(0.01f, std::min(scaleX, scaleY));
+    const float offsetX = (static_cast<float>(contentArea.getWidth()) - static_cast<float>(kLogicalW) * scale) * 0.5f;
+    stage_.setTransform(juce::AffineTransform::scale(scale).translated(offsetX, 0.0f));
     stage_.repaint();
 }
 
@@ -383,6 +387,16 @@ void OpenAMTX81ZEditor::resized() {
 
 void OpenAMTX81ZEditor::paint(juce::Graphics& g) {
     g.fillAll(juce::Colour(0xff0b0c0e));
+    const auto footer = getLocalBounds().removeFromBottom(kFooterH);
+    g.setColour(juce::Colour(0xff101114));
+    g.fillRect(footer);
+    g.setColour(juce::Colour(0xff2c303a));
+    g.fillRect(footer.getX(), footer.getY(), footer.getWidth(), 1);
+    g.setColour(juce::Colour(0xff8e96a4));
+    g.setFont(Tx81zFonts::instance().semiCondBold(11.0f));
+    g.drawText("v" JucePlugin_VersionString,
+               footer.reduced(8, 1).withTrimmedRight(18),
+               juce::Justification::centredRight, false);
 }
 
 void OpenAMTX81ZEditor::paintOverChildren(juce::Graphics& g) {

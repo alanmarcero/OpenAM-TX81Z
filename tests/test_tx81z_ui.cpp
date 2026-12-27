@@ -287,14 +287,20 @@ int main() {
     menu.addSubMenu("Value", valSub);
     check(menu.getNumItems() == 3, "Unified context menu has exactly 3 top-level items");
 
-    // 9. Compact vs expanded logical dimensions.
+    // 9. Compact vs expanded logical dimensions & bottom version footer clearance.
     ed.setDt81zExpanded(true);
-    check(ed.currentLogicalHeight() == 910, "Expanded height is 910");
+    check(ed.currentLogicalHeight() == 930, "Expanded height is 930");
+    check(ed.getLocalBounds().withTrimmedBottom(tx81z::OpenAMTX81ZEditor::kFooterH)
+              .contains(ed.getLocalArea(&ed.stageComponent(), ed.stageComponent().getLocalBounds())),
+          "Expanded stage stays completely above the version footer");
     ed.setDt81zExpanded(false);
-    check(ed.currentLogicalHeight() == 360, "Compact height is 360");
+    check(ed.currentLogicalHeight() == 380, "Compact height is 380");
+    check(ed.getLocalBounds().withTrimmedBottom(tx81z::OpenAMTX81ZEditor::kFooterH)
+              .contains(ed.getLocalArea(&ed.stageComponent(), ed.stageComponent().getLocalBounds())),
+          "Compact stage stays completely above the version footer");
 
     // 10. computeFittedWidth fits smaller display userArea.
-    const int fit = tx81z::OpenAMTX81ZEditor::computeFittedWidth(1440, 910, {0, 0, 1280, 720});
+    const int fit = tx81z::OpenAMTX81ZEditor::computeFittedWidth(1440, 930, {0, 0, 1280, 720});
     check(fit >= 720 && fit < 1280, "computeFittedWidth fits 1280x720 display");
 
     // 11. Extended Settings hides the controls that no TX81Z code reads.

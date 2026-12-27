@@ -1,5 +1,8 @@
 # OpenAM-TX81Z changes
 
+## 1.0.8
+- Added a 20 px bottom version footer bar across expanded and compact editor views displaying `v1.0.8` in the bottom-right corner clear of the resize grip and all controls.
+
 ## 1.0.7
 - Expanded polyphony from 8 to 24 voices in both Standalone (`TX81ZStandaloneEngine`, 3× stacked `YM2414` OPZ cores) and Hardware ROM modes (3× stacked `TX81ZBoard` instances with least-busy/round-robin voice routing, exact note-to-board Note Off tracking, Mono mode routed solely to board 0, and idle skipping of extra boards), while preserving identical single-voice loudness and updating telemetry meters to 24 voices.
 - Fixed Windows CI packaging so `pluginval` and the Windows release zip explicitly target and validate the built `Release\VST3\OpenAM-TX81Z.vst3` binary and fail immediately if validation or artefacts are missing.

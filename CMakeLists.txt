@@ -188,6 +188,7 @@ if(OPENAM_TX81Z_BUILD_PLUGIN OR OPENAM_TX81Z_BUILD_SHOT)
             JUCE_DISPLAY_SPLASH_SCREEN=0
             JUCE_REPORT_APP_USAGE=0
             JucePlugin_Name="OpenAM-TX81Z"
+            JucePlugin_VersionString="${OPENAM_TX81Z_VERSION}"
             JucePlugin_IsSynth=1
             JucePlugin_WantsMidiInput=1
             JucePlugin_ProducesMidiOutput=0
@@ -215,6 +216,7 @@ if(OPENAM_TX81Z_BUILD_PLUGIN OR OPENAM_TX81Z_BUILD_SHOT)
             JUCE_DISPLAY_SPLASH_SCREEN=0
             JUCE_REPORT_APP_USAGE=0
             JucePlugin_Name="OpenAM-TX81Z"
+            JucePlugin_VersionString="${OPENAM_TX81Z_VERSION}"
             JucePlugin_IsSynth=1
             JucePlugin_WantsMidiInput=1
             JucePlugin_ProducesMidiOutput=0

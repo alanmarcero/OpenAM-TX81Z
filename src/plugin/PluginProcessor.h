@@ -88,7 +88,7 @@ public:
     double getTailLengthSeconds() const override { return 139.0; }
 
     int getNumPrograms() override;
-    int getCurrentProgram() override { return currentProgram_; }
+    int getCurrentProgram() override { return currentProgram_.load(std::memory_order_relaxed); }
     void setCurrentProgram(int index) override;
     const juce::String getProgramName(int index) override;
     void changeProgramName(int, const juce::String&) override {}
@@ -321,7 +321,7 @@ private:
     std::vector<VoiceBank> banks_;
     int currentBankIdx_ = 0;
     int currentSlotIdx_ = 0;
-    int currentProgram_ = 0;
+    std::atomic<int> currentProgram_{0};
 
     // LastSessionState MUST be declared last so it tears down first.
     suite::LastSessionState lastSession_{*this, "OpenAM-TX81Z"};

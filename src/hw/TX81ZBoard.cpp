@@ -48,6 +48,7 @@ TX81ZBoard::TX81ZBoard() {
     cpu_.setBusCallbacks(
         [this](uint16_t addr) { return busRead(addr); },
         [this](uint16_t addr, uint8_t val) { busWrite(addr, val); });
+    cpu_.setFastMemory(rom_.data() + 0x8000u, sram_.data());
     cpu_.setPortCallbacks(
         [this](uint8_t reg) { return portRead(reg); },
         [this](uint8_t reg, uint8_t val) { portWrite(reg, val); });
@@ -163,6 +164,7 @@ void TX81ZBoard::powerOn(DiagBoot diag) {
     p6Ddr_ = 0;
     p6Latch_ = 0x08;
     romBank_ = 1;
+    cpu_.setFastMemory(rom_.data() + 0x8000u, sram_.data());
     midiHead_ = 0;
     midiTail_ = 0;
     nextMidiRxCycle_ = 0;
@@ -390,12 +392,16 @@ void TX81ZBoard::portWrite(uint8_t reg, uint8_t val) {
         p6Ddr_ = val;
         const uint8_t effective = static_cast<uint8_t>((p6Latch_ & p6Ddr_) | (0x08u & ~p6Ddr_));
         romBank_ = (effective >> 3) & 0x01u;
+        const size_t bankOff = romBank_ != 0 ? 0x8000u : 0x0000u;
+        cpu_.setFastMemory(rom_.data() + bankOff, sram_.data());
         return;
     }
     if (reg == 0x17) {
         p6Latch_ = val;
         const uint8_t effective = static_cast<uint8_t>((p6Latch_ & p6Ddr_) | (0x08u & ~p6Ddr_));
         romBank_ = (effective >> 3) & 0x01u;
+        const size_t bankOff = romBank_ != 0 ? 0x8000u : 0x0000u;
+        cpu_.setFastMemory(rom_.data() + bankOff, sram_.data());
     }
 }
 

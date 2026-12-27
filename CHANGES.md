@@ -1,5 +1,8 @@
 # OpenAM-TX81Z changes
 
+## 1.0.9
+- Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `HD63B03XP` direct ROM/RAM and Port 6 banked-ROM fast-memory pointers, added bounded spin-retry on audio-thread lock acquisition, and made `getCurrentProgram` lock-free.
+
 ## 1.0.8
 - Added a 20 px bottom version footer bar across expanded and compact editor views displaying `v1.0.8` in the bottom-right corner clear of the resize grip and all controls.
 

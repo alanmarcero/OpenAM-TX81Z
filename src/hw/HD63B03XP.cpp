@@ -33,6 +33,11 @@ void HD63B03XP::setBusCallbacks(ReadBusFn r, WriteBusFn w) {
     writeBus_ = std::move(w);
 }
 
+void HD63B03XP::setFastMemory(const uint8_t* rom8000, uint8_t* sram6000) noexcept {
+    fastRom8000_ = rom8000;
+    fastSram6000_ = sram6000;
+}
+
 void HD63B03XP::setPortCallbacks(PortReadFn pr, PortWriteFn pw) {
     portRead_ = std::move(pr);
     portWrite_ = std::move(pw);
@@ -248,10 +253,14 @@ void HD63B03XP::writeInternalReg(uint8_t reg, uint8_t val) {
 }
 
 uint8_t HD63B03XP::readByte(uint16_t addr) {
+    if (addr >= 0x8000 && fastRom8000_ != nullptr)
+        return fastRom8000_[addr - 0x8000];
     if (addr < REG_END)
         return readInternalReg(static_cast<uint8_t>(addr));
     if (iramEnabled() && addr >= IRAM_START && addr <= IRAM_END)
         return iram_[addr - IRAM_START];
+    if (addr >= 0x6000 && addr < 0x8000 && fastSram6000_ != nullptr)
+        return fastSram6000_[addr - 0x6000];
     if (readBus_)
         return readBus_(addr);
     return 0xFF;
@@ -266,6 +275,12 @@ void HD63B03XP::writeByte(uint16_t addr, uint8_t val) {
         iram_[addr - IRAM_START] = val;
         return;
     }
+    if (addr >= 0x6000 && addr < 0x8000 && fastSram6000_ != nullptr) {
+        fastSram6000_[addr - 0x6000] = val;
+        return;
+    }
+    if (addr >= 0x8000 && fastRom8000_ != nullptr)
+        return;
     if (writeBus_)
         writeBus_(addr, val);
 }

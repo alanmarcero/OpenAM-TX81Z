@@ -12,6 +12,9 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 namespace tx81z {
 namespace {
@@ -732,8 +735,22 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         return;
     }
 
-    const juce::SpinLock::ScopedTryLockType guard(engineLock_);
-    if (!guard.isLocked()) {
+    std::optional<juce::SpinLock::ScopedTryLockType> guard(std::in_place, engineLock_);
+    int retry = 0;
+    while (!guard->isLocked() && retry < 8) {
+        int spin = 0;
+        while (spin < 64) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+            _mm_pause();
+#elif defined(__aarch64__)
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+            ++spin;
+        }
+        guard.emplace(engineLock_);
+        ++retry;
+    }
+    if (!guard->isLocked()) {
         // A message-thread call holds the engine: keep this block's MIDI so its note-offs still arrive.
         for (const auto meta : midiMessages)
             deferredMidi_.addEvent(meta.data, meta.numBytes, 0);
@@ -1805,7 +1822,7 @@ int OpenAMTX81ZProcessor::getNumPrograms() {
 void OpenAMTX81ZProcessor::setCurrentProgram(int index) {
     if (index < 0 || index >= 128)
         return;
-    currentProgram_ = index;
+    currentProgram_.store(index, std::memory_order_relaxed);
     const int bi = index / 32;
     const int si = index % 32;
     if (bi < static_cast<int>(banks_.size()))
@@ -1850,12 +1867,13 @@ void OpenAMTX81ZProcessor::getStateInformation(juce::MemoryBlock& destData) {
     if (auto abXml = abSlots_.toXml())
         root->addChildElement(abXml.release());
 
+    std::array<uint8_t, TX81ZBoard::SRAM_SIZE> sram{};
     {
         const juce::SpinLock::ScopedLockType guard(engineLock_);
-        const auto sram = boards_[0]->saveSram();
-        juce::MemoryBlock sramMb(sram.data(), sram.size());
-        root->setAttribute("sram", sramMb.toBase64Encoding());
+        sram = boards_[0]->saveSram();
     }
+    juce::MemoryBlock sramMb(sram.data(), sram.size());
+    root->setAttribute("sram", sramMb.toBase64Encoding());
     const auto patchMb = capturePatchMemory();
     root->setAttribute("editPatch", patchMb.toBase64Encoding());
     copyXmlToBinary(*root, destData);

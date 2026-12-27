@@ -33,6 +33,7 @@ public:
     HD63B03XP();
 
     void setBusCallbacks(ReadBusFn r, WriteBusFn w);
+    void setFastMemory(const uint8_t* rom8000, uint8_t* sram6000) noexcept;
     void setPortCallbacks(PortReadFn pr, PortWriteFn pw);
     void setSciTxCallback(SciTxFn tx);
     void setEClockHz(double hz);
@@ -145,6 +146,8 @@ private:
     bool trcsrReadWhileTdre_ = false;
     uint32_t sciTxCountdown_ = 0;
 
+    const uint8_t* fastRom8000_ = nullptr;
+    uint8_t* fastSram6000_ = nullptr;
     ReadBusFn readBus_;
     WriteBusFn writeBus_;
     PortReadFn portRead_;

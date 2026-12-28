@@ -4,7 +4,7 @@ Cross-platform JUCE 8 synthesizer plugin and standalone app (**Windows VST3 / CL
 
 ![OpenAM-TX81Z Preview](docs/screenshots/preview.png)
 
-[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
 ## Features
 - **Genuine `HD63B03XP` firmware emulation:** Runs the real 64 KB 27C512 EPROM (`v1.6` primary, plus `v1.0`–`v1.5` and alt `v1.6`) with exact `7.15909 MHz` CPU clocking (`E = 1.7897725 MHz`), immediate `P6.3` ROM bank switching, 192-byte gated internal RAM, Timer 2 (`$1B/$1C/$1D` -> `CMI $FFEC`), level-sensitive `IRQ1` gated by `RP5CR.0`, `HD44780` 16×2 LCD, 8 KB battery-backed SRAM (persisted in DAW state), all 11 direct switches, and all 4 panel LEDs.

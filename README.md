@@ -37,5 +37,8 @@ Pass `-DOPENAM_TX81Z_JUCE_DIR=<path>` to reuse a local JUCE 8.0.9 checkout.
 - [MIDI & SysEx Implementation](docs/SYSEX.md)
 - [Bundled Preset Inventory & Licensing](presets/README.md)
 
-## Licensing
-OpenAM-TX81Z source code is licensed under **MPL-2.0** (`LICENSE`). Reused `HD63B03XP` and `HD44780` base modules retain **MIT** headers. Vendored `ymfm` files under `third_party/ymfm/` remain **BSD-3-Clause**. Bundled static fonts under `fonts/` are **SIL OFL 1.1**. Third-party `.syx` patch data under `presets/` is excluded from the MPL-2.0 license grant (see `presets/README.md`).
+## License
+
+Distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Bundled UI fonts under `fonts/` are licensed under the SIL Open Font License 1.1 (`fonts/OFL-*.txt`).
+
+- Historical/community third-party `.syx` banks under `presets/` are excluded from the AGPL-3.0 source grant; see [`presets/README.md`](presets/README.md).

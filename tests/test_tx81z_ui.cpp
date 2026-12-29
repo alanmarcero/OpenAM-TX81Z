@@ -204,6 +204,13 @@ int main() {
     proc.processBlock(buf, mb);
     snap = proc.readUiSnapshot();
     check(snap.heldNotesLo == 0, "Modifier shortcut releases held QWERTY notes");
+    // Unfocused timer tick releases any held QWERTY note so window focus loss never leaves stuck notes.
+    ed.syncQwertyKeys([&](int kc) { return downKeys.count(kc) != 0; }, juce::ModifierKeys(), true);
+    proc.processBlock(buf, mb);
+    check(((proc.readUiSnapshot().heldNotesLo >> 60) & 1ull) == 1ull, "QWERTY Q held before focus loss");
+    ed.timerCallback();
+    proc.processBlock(buf, mb);
+    check(proc.readUiSnapshot().heldNotesLo == 0, "Unfocused editor timer tick releases held QWERTY notes");
 
     // 5. Pitch bend spring-return, Mod wheel latching + CC 121 reset.
     proc.sendUiPitchBend(14000);

@@ -425,6 +425,14 @@ void OpenAMTX81ZEditor::timerCallback() {
         if (toastTicks_ == 0)
             repaint();
     }
+    const bool anyHeld = std::any_of(qwertyHeld_.begin(), qwertyHeld_.end(), [](bool held) { return held; });
+    const bool peerFocused = isShowing() && getPeer() != nullptr && getPeer()->isFocused();
+    const bool isStandalone = proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+    const bool hasFocus = hasKeyboardFocus(true) || (isStandalone && peerFocused);
+    if (hasFocus || anyHeld) {
+        syncQwertyKeys([hasFocus](int kc) { return hasFocus && juce::KeyPress::isKeyCurrentlyDown(kc); },
+                       juce::ModifierKeys::getCurrentModifiersRealtime(), false);
+    }
     refreshFromProcessorNow();
 }
 
@@ -500,7 +508,8 @@ void OpenAMTX81ZEditor::syncQwertyKeys(const std::function<bool(int)>& isKeyDown
     const bool textOrModalActive =
         dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr
         || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
-    const bool enabled = forceEnable || proc_.extendedSettings().qwertyCaptureEnabled;
+    const bool isStandalone = proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+    const bool enabled = forceEnable || isStandalone || proc_.extendedSettings().qwertyCaptureEnabled;
     const bool blocked = !enabled || (!forceEnable && (overlayOpen || textOrModalActive))
                       || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown();
     for (size_t i = 0; i < kQwertyMap.size(); ++i) {
@@ -540,7 +549,8 @@ bool OpenAMTX81ZEditor::keyPressed(const juce::KeyPress& key) {
         return true;
     }
     syncQwertyKeys([](int kc) { return juce::KeyPress::isKeyCurrentlyDown(kc); }, key.getModifiers(), false);
-    return proc_.extendedSettings().qwertyCaptureEnabled;
+    return proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone
+        || proc_.extendedSettings().qwertyCaptureEnabled;
 }
 
 bool OpenAMTX81ZEditor::keyStateChanged(bool) {
@@ -553,6 +563,7 @@ void OpenAMTX81ZEditor::toggleBrowserOverlay(bool show) {
     if (!show) {
         proc_.stopTestChord();
         if (browser_ != nullptr) browser_->setVisible(false);
+        if (isShowing() && getWantsKeyboardFocus()) grabKeyboardFocus();
         return;
     }
     releaseAllPerformanceInputs();
@@ -583,6 +594,7 @@ void OpenAMTX81ZEditor::toggleBrowserOverlay(bool show) {
 void OpenAMTX81ZEditor::toggleSettingsOverlay(bool show) {
     if (!show) {
         if (settings_ != nullptr) settings_->setVisible(false);
+        if (isShowing() && getWantsKeyboardFocus()) grabKeyboardFocus();
         return;
     }
     releaseAllPerformanceInputs();

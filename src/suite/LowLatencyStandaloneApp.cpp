@@ -95,8 +95,9 @@ void ensureActiveAudioDeviceWithRecovery(juce::AudioDeviceManager &dm, juce::Pro
         configureOptimalLowLatencyDriver(dm);
         return;
     }
-    // If saved audio device is missing/unplugged, recover automatically without dropping plugin state
-    if (dm.getCurrentAudioDevice() == nullptr)
+    // If saved audio device is missing/unplugged or failed to open, recover without dropping plugin state
+    auto *cur = dm.getCurrentAudioDevice();
+    if (cur == nullptr || !cur->isOpen())
         configureOptimalLowLatencyDriver(dm);
 }
 
@@ -131,8 +132,9 @@ public:
 #endif
         auto *userSettings = appProperties_.getUserSettings();
         auto holder = std::make_unique<juce::StandalonePluginHolder>(
-            userSettings, false, juce::String{}, nullptr, channelConfig, false);
+            userSettings, false, juce::String{}, nullptr, channelConfig, true);
         ensureActiveAudioDeviceWithRecovery(holder->deviceManager, userSettings);
+        holder->saveAudioDeviceState();
         StandaloneAudioBridge::instance().setDeviceManager(&holder->deviceManager);
         return holder;
     }
@@ -151,7 +153,17 @@ public:
     {
         mainWindow_ = juce::rawToUniquePtr(createWindow());
         if (mainWindow_ != nullptr) {
+            // StandaloneFilterWindow's title-bar Options button wants focus by default and sits above the editor.
+            int idx = 0;
+            while (idx < mainWindow_->getNumChildComponents()) {
+                if (auto *btn = dynamic_cast<juce::Button *>(mainWindow_->getChildComponent(idx)))
+                    btn->setWantsKeyboardFocus(false);
+                ++idx;
+            }
             mainWindow_->setVisible(true);
+            if (auto *proc = mainWindow_->getAudioProcessor())
+                if (auto *ed = proc->getActiveEditor())
+                    ed->grabKeyboardFocus();
             return;
         }
         pluginHolder_ = createPluginHolder();

@@ -47,6 +47,7 @@ public:
     bool isKeyboardVisible() const noexcept { return kbVisible_; }
     int currentLogicalHeight() const noexcept;
     void refreshFromProcessorNow();
+    void timerCallback() override;
     void releaseAllPerformanceInputs();
 
     // Pure QWERTY test seam: 25-key 1:1 map C3..C5 (excluding ',') with modifier-safe noteOff.
@@ -81,7 +82,6 @@ private:
         juce::Rectangle<float> dtShadowRect;
     };
 
-    void timerCallback() override;
     void layoutStage();
     void updateWindowConstraints(bool keepScale);
     void applyZoomScale(float scale);

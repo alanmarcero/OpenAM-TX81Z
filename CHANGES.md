@@ -1,5 +1,8 @@
 # OpenAM-TX81Z changes
 
+## 1.0.10
+- Standalone automatically opens connected and hot-plugged MIDI input devices, recovers when a saved audio device fails to open, keeps initial keyboard focus on the synth editor instead of the window's Options button, restores editor focus when overlays close, and polls/releases QWERTY notes cleanly across window focus changes.
+
 ## 1.0.9
 - Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `HD63B03XP` direct ROM/RAM and Port 6 banked-ROM fast-memory pointers, added bounded spin-retry on audio-thread lock acquisition, and made `getCurrentProgram` lock-free.
 

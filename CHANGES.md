@@ -1,5 +1,9 @@
 # OpenAM-TX81Z changes
 
+## 1.0.11
+- Added top-level `MIDI Learn` / `Cancel MIDI Learn` and `MIDI Unlearn (CC N)` items to every parameter right-click menu (`DT-81Z` pots and switches, `VOLUME`, `WIDTH`, and `YM3012 DAC`), plus an in-editor MIDI Learn status and confirmation banner (Esc or click to cancel) and live `SideBay` readout while learning.
+- Guarded Channel Mode Messages (CC 120-127) during MIDI Learn, synced learned/mapped CC changes immediately into the FM engine and rack controls within the same audio block, and prevented consumed mapped CCs from leaking into sustain/mod-wheel routing.
+
 ## 1.0.10
 - Standalone automatically opens connected and hot-plugged MIDI input devices, recovers when a saved audio device fails to open, keeps initial keyboard focus on the synth editor instead of the window's Options button, restores editor focus when overlays close, and polls/releases QWERTY notes cleanly across window focus changes.
 

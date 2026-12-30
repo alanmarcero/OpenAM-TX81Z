@@ -771,6 +771,51 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     for (auto& b : boards_)
         b->setTurboMidi(rt.turboMidi);
 
+    float width = 1.0f;
+    auto syncCcParams = [&]() {
+        if (!suppressingParamCb_.load(std::memory_order_acquire)) {
+            uint8_t curOpMask = 0;
+            bool hasOpMask = false;
+            for (auto& b : dtCcBindings_) {
+                const int v = std::clamp(static_cast<int>(std::lround(MidiCcMapping::valueForEntry(b.entry))), 0, 127);
+                if (b.isOpEnable) {
+                    hasOpMask = true;
+                    if (v > 0) curOpMask |= b.opBit;
+                    b.lastVal = v;
+                    continue;
+                }
+                if (v == b.lastVal)
+                    continue;
+                b.lastVal = v;
+                if (useRom) {
+                    romBroadcastParam(b.group, b.param, static_cast<uint8_t>(v));
+                    continue;
+                }
+                if (b.isEffect) {
+                    standalone_.applyEffectParamChange(b.param, static_cast<uint8_t>(v));
+                    continue;
+                }
+                standalone_.applyParamChange(b.group, b.param, static_cast<uint8_t>(v));
+            }
+            if (hasOpMask && curOpMask != lastOpEnableMask_) {
+                lastOpEnableMask_ = curOpMask;
+                if (useRom)
+                    romBroadcastParam(0x12, 93, curOpMask);
+                if (!useRom)
+                    standalone_.applyParamChange(0x12, 93, curOpMask);
+            }
+        }
+        width = std::clamp(MidiCcMapping::valueForEntry(ccStereoWidth_), 0.0f, 2.0f);
+        const bool dacOn = MidiCcMapping::valueForEntry(ccYm3012Dac_) >= 0.5f;
+        for (auto& b : boards_)
+            b->synth().setAuthenticDac(dacOn);
+        standalone_.setAuthenticDac(dacOn);
+        limiter_.setMasterVolumeDb(MidiCcMapping::valueForEntry(ccMasterVol_));
+        limiter_.setCeilingDb(rt.limiterCeilingDb);
+        const int limMode = static_cast<int>(std::lround(MidiCcMapping::valueForEntry(ccLimiterMode_)));
+        limiter_.setMode(suite::SafetyLimiter::effectiveMode(limMode, rt.zeroLatencyMode));
+    };
+
     const auto dispatchMidi = [&](const juce::MidiMessage& msg) {
         const uint8_t* raw = msg.getRawData();
         const int sz = msg.getRawDataSize();
@@ -789,10 +834,15 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             const int val = msg.getControllerValue();
             if (cc == 121) {
                 midiCc_.clearPerformance();
+                syncCcParams();
                 pitchBendNow_.store(8192, std::memory_order_relaxed);
                 modWheelNow_.store(0, std::memory_order_relaxed);
-            } else {
-                midiCc_.applyCc(cc, val);
+            }
+            if (cc != 120 && cc != 121 && cc != 123) {
+                if (midiCc_.applyCc(cc, val)) {
+                    syncCcParams();
+                    return;
+                }
                 if (cc == 1)
                     modWheelNow_.store(val, std::memory_order_relaxed);
             }
@@ -927,41 +977,7 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     };
 
     drainCmdsOnAudioThread(sampleRate_);
-
-    // Apply all 97 DT-81Z MidiCcMapping overrides (O(1) atomic loads per param, zero alloc)
-    if (!suppressingParamCb_.load(std::memory_order_acquire)) {
-        uint8_t curOpMask = 0;
-        bool hasOpMask = false;
-        for (auto& b : dtCcBindings_) {
-            const int v = std::clamp(static_cast<int>(std::lround(MidiCcMapping::valueForEntry(b.entry))), 0, 127);
-            if (b.isOpEnable) {
-                hasOpMask = true;
-                if (v > 0) curOpMask |= b.opBit;
-                b.lastVal = v;
-                continue;
-            }
-            if (v == b.lastVal)
-                continue;
-            b.lastVal = v;
-            if (useRom) {
-                romBroadcastParam(b.group, b.param, static_cast<uint8_t>(v));
-                continue;
-            }
-            if (b.isEffect) {
-                standalone_.applyEffectParamChange(b.param, static_cast<uint8_t>(v));
-                continue;
-            }
-            standalone_.applyParamChange(b.group, b.param, static_cast<uint8_t>(v));
-        }
-        if (hasOpMask && curOpMask != lastOpEnableMask_) {
-            lastOpEnableMask_ = curOpMask;
-            if (useRom) {
-                romBroadcastParam(0x12, 93, curOpMask);
-            } else {
-                standalone_.applyParamChange(0x12, 93, curOpMask);
-            }
-        }
-    }
+    syncCcParams();
 
     const int chordRem = chordReleaseSamples_.load(std::memory_order_relaxed);
     if (chordRem > 0) {
@@ -987,17 +1003,6 @@ void OpenAMTX81ZProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         buffer.clear();
         return;
     }
-
-    const float width = std::clamp(MidiCcMapping::valueForEntry(ccStereoWidth_), 0.0f, 2.0f);
-    const bool dacOn = MidiCcMapping::valueForEntry(ccYm3012Dac_) >= 0.5f;
-    for (auto& b : boards_)
-        b->synth().setAuthenticDac(dacOn);
-    standalone_.setAuthenticDac(dacOn);
-
-    limiter_.setMasterVolumeDb(MidiCcMapping::valueForEntry(ccMasterVol_));
-    limiter_.setCeilingDb(rt.limiterCeilingDb);
-    const int limMode = static_cast<int>(std::lround(MidiCcMapping::valueForEntry(ccLimiterMode_)));
-    limiter_.setMode(suite::SafetyLimiter::effectiveMode(limMode, rt.zeroLatencyMode));
 
     double bpm = 120.0;
     if (auto* ph = getPlayHead()) {

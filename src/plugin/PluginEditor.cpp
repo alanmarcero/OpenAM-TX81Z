@@ -93,7 +93,10 @@ OpenAMTX81ZEditor::OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor)
               setDt81zExpanded(true);
               sideBay_.setTab(SideBay::Tab::RefCard);
           },
-          [this](const juce::String& txt) { sideBay_.setHoverReadout(txt, {}); }
+          [this](const juce::String& txt) {
+              if (!proc_.midiCc().isLearning())
+                  sideBay_.setHoverReadout(txt, {});
+          }
       }),
       perfDeck_(PerfDeck::Callbacks{
           [this](int note, bool isOn, int vel) { proc_.sendUiNote(note, isOn, vel); },
@@ -104,7 +107,10 @@ OpenAMTX81ZEditor::OpenAMTX81ZEditor(OpenAMTX81ZProcessor& processor)
       dt81z_(proc_.apvts(), proc_.midiCc(), Dt81zPanel::Callbacks{
           [this]() { proc_.initCurrentVoice(); refreshFromProcessorNow(); showStatusToast("INIT VOICE"); },
           [this](int mask) { proc_.setSelectedOpMask(mask); refreshFromProcessorNow(); },
-          [this](const juce::String& l, const juce::String& v) { sideBay_.setHoverReadout(l, v); },
+          [this](const juce::String& l, const juce::String& v) {
+              if (!proc_.midiCc().isLearning())
+                  sideBay_.setHoverReadout(l, v);
+          },
           [this](const juce::String& tag) { proc_.pushUndoSnapshot(tag); },
           {}, {}
       }),
@@ -442,16 +448,21 @@ void OpenAMTX81ZEditor::refreshFromProcessorNow() {
     toolbar_.setPatchDisplay(snap.patchDisplay, snap.patchDirty);
     toolbar_.setUndoState(proc_.undoManager().canUndo(), proc_.undoManager().canRedo());
     toolbar_.setAbState(proc_.abCompare().activeSlot());
-    const float vol = proc_.apvts().getRawParameterValue("master_vol")->load();
-    const int lim = static_cast<int>(std::lround(proc_.apvts().getRawParameterValue("limiter_mode")->load()));
+    const float vol = proc_.midiCc().valueFor("master_vol");
+    const float width = proc_.midiCc().valueFor("stereo_width");
+    const int lim = static_cast<int>(std::lround(proc_.midiCc().valueFor("limiter_mode")));
     toolbar_.setMasterState(vol, lim, proc_.midiCc().isLocked("master_vol"));
+    if (!volSlider_.isMouseButtonDown() && std::abs(volSlider_.getValue() - static_cast<double>(vol)) > 0.05)
+        volSlider_.setValue(vol, juce::dontSendNotification);
+    if (!widthSlider_.isMouseButtonDown() && std::abs(widthSlider_.getValue() - static_cast<double>(width)) > 0.005)
+        widthSlider_.setValue(width, juce::dontSendNotification);
     toolbar_.setPostFxActive(proc_.extendedSettings().rt.postFx.enabled);
     toolbar_.setKeyboardVisibleState(kbVisible_);
     toolbar_.updateTelemetry(snap.peakL, snap.peakR, snap.grDb, snap.clipped, std::popcount(snap.voiceMask), snap.cpuPct);
 
     faceplate_.setState(snap.lcd, snap.ledMask, powerOn_);
 
-    const bool dacOn = proc_.apvts().getRawParameterValue("ym3012_dac")->load() >= 0.5f;
+    const bool dacOn = proc_.midiCc().valueFor("ym3012_dac") >= 0.5f;
     if (dacOn != lastDacOn_) {
         lastDacOn_ = dacOn;
         stylePillButton(dacBtn_, dacOn ? juce::Colour(0xff2e3d24) : juce::Colour(0xff23262c),
@@ -483,6 +494,14 @@ void OpenAMTX81ZEditor::refreshFromProcessorNow() {
     perfDeck_.setTelemetry(snap.pitchBend14, snap.modWheel7, snap.heldNotesLo, snap.heldNotesHi);
     const int opMask = proc_.lastSelectedOpMask();
     dt81z_.syncFromVoice(snap.voice, snap.effects, opMask);
+    if (proc_.midiCc().isLearning()) {
+        sideBay_.setHoverReadout("MIDI LEARN: " + proc_.midiCc().learningDisplayName(), "MOVE CC (ESC)");
+        wasLearning_ = true;
+    }
+    if (!proc_.midiCc().isLearning() && wasLearning_) {
+        wasLearning_ = false;
+        sideBay_.setHoverReadout({}, {});
+    }
     sideBay_.updateState(snap.voice, snap.effects, snap.perfs, opMask,
                          snap.voiceMask, snap.voiceLevels, snap.scope);
 }
@@ -533,6 +552,7 @@ bool OpenAMTX81ZEditor::keyPressed(const juce::KeyPress& key) {
     const bool textInputActive =
         dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key == juce::KeyPress::escapeKey) {
+        if (proc_.midiCc().isLearning()) { proc_.midiCc().cancelLearn(); return true; }
         if (browser_ != nullptr && browser_->isVisible()) { toggleBrowserOverlay(false); return true; }
         if (settings_ != nullptr && settings_->isVisible()) { toggleSettingsOverlay(false); return true; }
         proc_.stopTestChord();

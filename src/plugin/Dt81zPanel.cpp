@@ -584,6 +584,11 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
     const juce::String id = dtParamId(d, ops.front());
     juce::PopupMenu menu;
     midiCc_.addLockMenuItem(menu, id, 1);
+    const bool learning = midiCc_.isLearning(id);
+    const int assigned = midiCc_.assignment(id);
+    menu.addItem(6, learning ? "Cancel MIDI Learn" : "MIDI Learn", true, learning);
+    if (assigned >= 0)
+        menu.addItem(7, "MIDI Unlearn (CC " + juce::String(assigned) + ")");
     juce::PopupMenu ccSub;
     midiCc_.addMenuItems(ccSub, id, 10000);
     menu.addSubMenu("CC Assignment", ccSub);
@@ -610,6 +615,25 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
                 safe->repaint();
                 return;
             }
+            if (selection == 6) {
+                if (safe->midiCc_.isLearning(id)) {
+                    safe->midiCc_.cancelLearn();
+                    safe->repaint();
+                    return;
+                }
+                safe->midiCc_.startLearn(id, safe.getComponent());
+                safe->repaint();
+                return;
+            }
+            if (selection == 7) {
+                if (safe->midiCc_.assignment(id) != -1) {
+                    safe->midiCc_.assignCc(id, -1);
+                    safe->apvts_.processor.updateHostDisplay(
+                        juce::AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                }
+                safe->repaint();
+                return;
+            }
             if (selection == 3) {
                 safe->midiCc_.promptDirectValueEntry(id, *safe);
                 return;
@@ -618,7 +642,7 @@ void Dt81zPanel::openContextMenuForControl(size_t index) {
                 safe->midiCc_.copyParamValue(id);
                 return;
             }
-            if (safe->midiCc_.applyMenuItem(id, selection, 10000)) {
+            if (safe->midiCc_.applyMenuItem(id, selection, 10000, safe.getComponent())) {
                 safe->repaint();
                 return;
             }

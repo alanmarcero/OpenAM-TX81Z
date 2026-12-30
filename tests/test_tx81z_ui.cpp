@@ -1044,6 +1044,81 @@ int main() {
         }
     }
 
+    // 34. Interactive MIDI Learn: arm, ignore CC 120/121/123, capture CC 0-119 through processBlock,
+    //     immediate value apply to both MidiCcMapping and live FM voice, flushHostNotification(), unlearn, and Esc banner cancel.
+    {
+        tx81z::OpenAMTX81ZProcessor mlProc;
+        mlProc.prepareToPlay(48000.0, 256);
+        tx81z::OpenAMTX81ZEditor mlEd(mlProc);
+        mlEd.setSize(1440, mlEd.currentLogicalHeight());
+        auto* algParam = mlProc.apvts().getParameter("alg");
+        if (algParam != nullptr)
+            algParam->setValueNotifyingHost(algParam->convertTo0to1(1.0f));
+        juce::AudioBuffer<float> mlBuf(2, 256);
+        juce::MidiBuffer empty;
+        mlProc.processBlock(mlBuf, empty);
+
+        const int baseChildren = mlEd.getNumChildComponents();
+        mlProc.midiCc().startLearn("alg", &mlEd.dt81zPanel());
+        const bool armedOk = mlProc.midiCc().isLearning("alg")
+                          && algParam != nullptr
+                          && mlProc.midiCc().learningDisplayName() == algParam->getName(64)
+                          && mlEd.getNumChildComponents() == baseChildren + 1;
+
+        juce::MidiBuffer modeMsgs;
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 1);
+        modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 2);
+        mlProc.processBlock(mlBuf, modeMsgs);
+        const bool ignoredModeMsgs = mlProc.midiCc().isLearning("alg")
+                                  && mlProc.midiCc().assignment("alg") == -1;
+
+        juce::MidiBuffer learnCc0;
+        learnCc0.addEvent(juce::MidiMessage::controllerEvent(1, 0, 127), 0);
+        mlProc.processBlock(mlBuf, learnCc0);
+        const bool learnedCc0 = !mlProc.midiCc().isLearning()
+                             && mlProc.midiCc().assignment("alg") == 0
+                             && mlProc.midiCc().hasMapping(0)
+                             && std::lround(mlProc.midiCc().valueFor("alg")) == 7
+                             && mlProc.readUiSnapshot().voice.algorithm() == 7
+                             && mlProc.midiCc().flushHostNotification()
+                             && !mlProc.midiCc().flushHostNotification();
+
+        mlProc.midiCc().startLearn("alg", &mlEd.dt81zPanel());
+        juce::MidiBuffer learnCc74;
+        learnCc74.addEvent(juce::MidiMessage::controllerEvent(1, 74, 0), 0);
+        mlProc.processBlock(mlBuf, learnCc74);
+        const bool learnedCc74 = !mlProc.midiCc().isLearning()
+                              && mlProc.midiCc().assignment("alg") == 74
+                              && std::lround(mlProc.midiCc().valueFor("alg")) == 0
+                              && mlProc.readUiSnapshot().voice.algorithm() == 0
+                              && mlProc.midiCc().flushHostNotification()
+                              && !mlProc.midiCc().hasMapping(0);
+
+        mlProc.midiCc().assignCc("alg", -1);
+        mlProc.processBlock(mlBuf, empty);
+        const bool unlearnedOk = mlProc.midiCc().assignment("alg") == -1
+                              && !mlProc.midiCc().hasMapping(74)
+                              && std::lround(mlProc.midiCc().valueFor("alg")) == 1
+                              && mlProc.readUiSnapshot().voice.algorithm() == 1;
+
+        mlProc.midiCc().startLearn("alg", &mlEd.dt81zPanel());
+        const bool rearmedBanner = mlEd.getNumChildComponents() == baseChildren + 1;
+        const bool escConsumed = mlEd.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        const bool escCancelled = escConsumed
+                               && !mlProc.midiCc().isLearning()
+                               && mlEd.getNumChildComponents() == baseChildren;
+
+        juce::PopupMenu ccSubCheck;
+        mlProc.midiCc().addMenuItems(ccSubCheck, "alg", 10000);
+        juce::PopupMenu::MenuItemIterator ccIt(ccSubCheck);
+        const bool learnLabelOk = ccIt.next() && ccIt.getItem().text == "MIDI Learn";
+
+        check(armedOk && ignoredModeMsgs && learnedCc0 && learnedCc74
+                  && unlearnedOk && rearmedBanner && escCancelled && learnLabelOk,
+              "MIDI Learn ignores CC 120/121/123, captures CC 0-119 with immediate DSP apply, flushHostNotification, unlearn, and Esc banner cancel");
+    }
+
     std::printf("test_tx81z_ui: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

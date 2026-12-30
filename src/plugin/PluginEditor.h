@@ -135,6 +135,7 @@ private:
     bool powerOn_ = true;
     bool lastRomLoaded_ = false;
     bool lastDacOn_ = false;
+    bool wasLearning_ = false;
     juce::String toastText_;
     int toastTicks_ = 0;
 

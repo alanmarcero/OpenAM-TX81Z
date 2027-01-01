@@ -31,7 +31,12 @@ cat > "$WORK/distribution.xml" <<EOF
 <installer-gui-script minSpecVersion="2">
     <title>OpenAM-TX81Z v${VERSION}</title>
     <organization>com.alanmarcero</organization>
-    <options customize="allow" require-scripts="false"/>
+    <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="11.0"/>
+        </allowed-os-versions>
+    </volume-check>
     <choices-outline>
         <line choice="vst3"/>
         <line choice="au"/>

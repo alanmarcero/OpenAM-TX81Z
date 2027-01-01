@@ -1,6 +1,6 @@
 # OpenAM-TX81Z
 
-Cross-platform JUCE 8 synthesizer plugin and standalone app (**Windows VST3 / CLAP / Standalone**, **macOS Universal `arm64;x86_64` VST3 / AU / CLAP / Standalone + PKG**, **Linux VST3 / LV2 / CLAP / Standalone**) emulating the **1987–88 TX81Z** 8-part multitimbral, 4-operator, 8-waveform FM Tone Generator—expanded to **24-voice polyphony** in both standalone and firmware ROM modes—paired with an integrated **DT-81Z** hardware programmer and a **DX11-style** wheel bay and 49-key performance deck.
+Cross-platform JUCE 8 synthesizer plugin and standalone app (**Windows VST3 / CLAP / Standalone**, **macOS 11.0+ Universal `arm64;x86_64` VST3 / AU / CLAP / Standalone + PKG**, **Linux VST3 / LV2 / CLAP / Standalone**) emulating the **1987–88 TX81Z** 8-part multitimbral, 4-operator, 8-waveform FM Tone Generator—expanded to **24-voice polyphony** in both standalone and firmware ROM modes—paired with an integrated **DT-81Z** hardware programmer and a **DX11-style** wheel bay and 49-key performance deck.
 
 ![OpenAM-TX81Z Preview](docs/screenshots/preview.png)
 

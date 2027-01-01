@@ -86,7 +86,7 @@ jobs:
         id: ver
         run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
       - name: Configure Universal
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DOPENAM_TX81Z_BUILD_PLUGIN=ON -DOPENAM_TX81Z_BUILD_TESTS=OFF -DOPENAM_TX81Z_BUILD_SHOT=OFF
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DOPENAM_TX81Z_BUILD_PLUGIN=ON -DOPENAM_TX81Z_BUILD_TESTS=OFF -DOPENAM_TX81Z_BUILD_SHOT=OFF
       - name: Build VST3, AU, CLAP, Standalone
         run: cmake --build build --target OpenAM_TX81Z_VST3 OpenAM_TX81Z_AU OpenAM_TX81Z_CLAP OpenAM_TX81Z_Standalone -j 4
       - name: Verify Universal lipo & codesign
@@ -100,6 +100,7 @@ jobs:
             lipo -info "$bin"
             lipo -info "$bin" | grep -q "arm64"
             lipo -info "$bin" | grep -q "x86_64"
+            [ "$(vtool -show-build "$bin" | grep -c 'minos 11.0')" -eq 2 ]
           done
           codesign --verify --deep --strict "$ARTEFACTS/VST3/OpenAM-TX81Z.vst3"
           codesign --verify --deep --strict "$ARTEFACTS/AU/OpenAM-TX81Z.component"
